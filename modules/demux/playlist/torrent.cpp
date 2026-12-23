@@ -40,6 +40,7 @@
 #include <vlc_access.h>
 #include <vlc_configuration.h>
 #include <vlc_demux.h>
+#include <vlc_fs.h>
 #include <vlc_input_item.h>
 #include <vlc_plugin.h>
 #include <vlc_url.h>
@@ -50,6 +51,7 @@
 #include <libtorrent/version.hpp>
 
 #include "../../access/torrent_common.h"
+#include "../../access/torrent_cache.h"
 
 namespace lt = libtorrent;
 
@@ -172,6 +174,16 @@ static int ReadDir(stream_t *demux, input_item_node_t *node)
     if (base == nullptr)
         return VLC_ENOMEM;
 
+    int height = static_cast<int>(
+        var_InheritInteger(demux, "torrent-cache-resolution"));
+    if (!vlc_torrent_cache::ValidHeight(height))
+        height = 0;
+    const std::string save_path = vlc_torrent_cache::SavePath(VLC_OBJECT(demux));
+    const std::string hash_hex =
+        vlc_torrent_cache::HashHex(sys->info->info_hashes().get_best());
+    if (height > 0)
+        vlc_mkdir_parent(vlc_torrent_cache::Dir(save_path).c_str(), 0700);
+
     /* If there is at least one media file, only list media files. */
     bool has_media = false;
     for (int i = 0; i < files.num_files(); i++)
@@ -187,21 +199,71 @@ static int ReadDir(stream_t *demux, input_item_node_t *node)
         if (has_media && !IsTorrentMediaFile(file_path.c_str()))
             continue;
 
-        char *mrl;
-        if (asprintf(&mrl, "%s?file=%d", base, i) == -1)
-            continue;
-
         /* Torrent file paths use '/' as separator (BEP 3). */
         const size_t slash = file_path.find_last_of("/\\");
         const char *name = slash == std::string::npos
             ? file_path.c_str() : file_path.c_str() + slash + 1;
 
+        std::string mrl;
+        bool cache_complete = false;
+        bool cache_partial = false;
+        std::string cache_path;
+        if (height > 0)
+        {
+            cache_path = vlc_torrent_cache::Path(save_path, hash_hex, i, height);
+            cache_complete = vlc_torrent_cache::Complete(cache_path);
+            cache_partial = !cache_complete
+                && vlc_torrent_cache::Exists(cache_path);
+        }
+
+        if (cache_complete)
+        {
+            char *uri = vlc_path2uri(cache_path.c_str(), "file");
+            if (uri != nullptr)
+            {
+                mrl = uri;
+                free(uri);
+            }
+        }
+        if (mrl.empty())
+            mrl = std::string(base) + "?file=" + std::to_string(i);
+
         input_item_t *item =
-            input_item_NewExt(mrl, name, INPUT_DURATION_UNSET,
+            input_item_NewExt(mrl.c_str(), name, INPUT_DURATION_UNSET,
                               ITEM_TYPE_FILE, ITEM_NET);
-        free(mrl);
         if (item == nullptr)
             continue;
+
+        input_item_CopyOptions(item, demux->p_input_item);
+        if (height > 0 && !cache_complete)
+        {
+            const std::string res_opt =
+                "torrent-cache-resolution=" + std::to_string(height);
+            input_item_AddOption(item, res_opt.c_str(),
+                                 VLC_INPUT_OPTION_TRUSTED);
+            input_item_AddOption(item, "torrent-keep-download=0",
+                                 VLC_INPUT_OPTION_TRUSTED);
+
+            if (cache_partial)
+            {
+                const std::string path_opt =
+                    "torrent-cache-path=" + vlc_torrent_cache::Escape(cache_path);
+                input_item_AddOption(item, path_opt.c_str(),
+                                     VLC_INPUT_OPTION_TRUSTED);
+                const std::string filter =
+                    "demux-filter=" + vlc_torrent_cache::FilterChain(cache_path,
+                                                                     height);
+                input_item_AddOption(item, filter.c_str(),
+                                     VLC_INPUT_OPTION_TRUSTED);
+            }
+            else
+            {
+                const std::string sout =
+                    "sout=" + vlc_torrent_cache::Sout(cache_path, height);
+                input_item_AddOption(item, sout.c_str(),
+                                     VLC_INPUT_OPTION_TRUSTED);
+            }
+        }
 
         input_item_node_AppendItem(node, item);
         input_item_Release(item);

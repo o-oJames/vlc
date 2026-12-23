@@ -270,7 +270,7 @@ libplaylist_plugin_la_SOURCES = \
 	demux/playlist/playlist.c demux/playlist/playlist.h
 demux_PLUGINS += libplaylist_plugin.la
 
-libtorrent_playlist_plugin_la_SOURCES = demux/playlist/torrent.cpp access/torrent_common.h
+libtorrent_playlist_plugin_la_SOURCES = demux/playlist/torrent.cpp access/torrent_common.h access/torrent_cache.h
 libtorrent_playlist_plugin_la_CPPFLAGS = $(AM_CPPFLAGS) $(LIBTORRENT_CFLAGS)
 libtorrent_playlist_plugin_la_LIBADD = $(LIBTORRENT_LIBS)
 libtorrent_playlist_plugin_la_LDFLAGS = $(AM_LDFLAGS) $(demux_RPATH)
@@ -564,6 +564,9 @@ endif
 
 libnoseek_plugin_la_SOURCES = demux/filter/noseek.c
 demux_PLUGINS += libnoseek_plugin.la
+
+libtorrent_cache_plugin_la_SOURCES = demux/filter/torrent_cache.c
+demux_PLUGINS += libtorrent_cache_plugin.la
 
 libdemux_mock_plugin_la_SOURCES = demux/mock.c
 libdemux_mock_plugin_la_CPPFLAGS = $(AM_CPPFLAGS)

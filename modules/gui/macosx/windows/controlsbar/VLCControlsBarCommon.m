@@ -64,6 +64,7 @@
     NSImage *_fullscreenImage;
     NSImage *_mutedVolumeImage;
     NSImage *_unmutedVolumeImage;
+    NSProgressIndicator *_playButtonSpinner;
 
     NSTimeInterval last_fwd_event;
     NSTimeInterval last_bwd_event;
@@ -526,7 +527,12 @@
 
 - (void)playerStateUpdated:(NSNotification *)aNotification
 {
-    if (_playerController.playerState == VLC_PLAYER_STATE_PLAYING) {
+    const enum vlc_player_state state = _playerController.playerState;
+    if (state == VLC_PLAYER_STATE_STARTED) {
+        // Opening / buffering (e.g. a torrent file still downloading): show a
+        // loading spinner on the play button instead of the play icon.
+        [self updatePlayButtonWithLoadingState];
+    } else if (state == VLC_PLAYER_STATE_PLAYING) {
         [self updatePlayButtonWithPauseState];
     } else {
         [self updatePlayButtonWithPlayState];
@@ -585,6 +591,7 @@
 
 - (void)updatePlayButtonWithPauseState
 {
+    [_playButtonSpinner stopAnimation:nil];
     self.playButton.image = _pauseImage;
     self.playButton.alternateImage = _pressedPauseImage;
     self.playButton.toolTip = _NS("Pause");
@@ -593,10 +600,48 @@
 
 - (void)updatePlayButtonWithPlayState
 {
+    [_playButtonSpinner stopAnimation:nil];
     self.playButton.image = _playImage;
     self.playButton.alternateImage = _pressedPlayImage;
     self.playButton.toolTip = _NS("Play");
     self.playButton.accessibilityLabel = self.playButton.toolTip;
+}
+
+- (void)setupPlayButtonSpinner
+{
+    if (_playButtonSpinner != nil) {
+        return;
+    }
+    _playButtonSpinner =
+        [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 16, 16)];
+    _playButtonSpinner.style = NSProgressIndicatorStyleSpinning;
+    _playButtonSpinner.controlSize = NSControlSizeSmall;
+    _playButtonSpinner.displayedWhenStopped = NO;
+    _playButtonSpinner.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.playButton addSubview:_playButtonSpinner];
+    [NSLayoutConstraint activateConstraints:@[
+        [_playButtonSpinner.centerXAnchor
+            constraintEqualToAnchor:self.playButton.centerXAnchor],
+        [_playButtonSpinner.centerYAnchor
+            constraintEqualToAnchor:self.playButton.centerYAnchor],
+    ]];
+}
+
+- (void)updatePlayButtonWithLoadingState
+{
+    [self setupPlayButtonSpinner];
+    // Replace the icon with a same-size transparent image so the button keeps
+    // its layout while the spinner is shown on top.
+    NSSize size = self.playButton.bounds.size;
+    if (size.width <= 0 || size.height <= 0) {
+        size = NSMakeSize(28, 28);
+    }
+    NSImage * const clearImage = [[NSImage alloc] initWithSize:size];
+    self.playButton.image = clearImage;
+    self.playButton.alternateImage = clearImage;
+    self.playButton.toolTip = _NS("Loading…");
+    self.playButton.accessibilityLabel = self.playButton.toolTip;
+    [_playButtonSpinner startAnimation:nil];
 }
 
 - (void)fullscreenStateUpdated:(NSNotification *)aNotification

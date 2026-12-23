@@ -36,6 +36,8 @@
 #import "views/VLCFileDragRecognisingView.h"
 #import "views/VLCUIUnits.h"
 
+#import <vlc_input_item.h>
+
 static NSString *VLCPlayQueueCellIdentifier = @"VLCPlayQueueCellIdentifier";
 
 @interface VLCPlayQueueDataSource ()
@@ -50,6 +52,9 @@ static NSString *VLCPlayQueueCellIdentifier = @"VLCPlayQueueCellIdentifier";
 {
     VLCPlayQueueController *_playQueueController;
     VLCPlayQueueModel *_playQueueModel;
+    NSTimer *_torrentProgressTimer;
+    NSString *_lastTorrentPercent;
+    size_t _lastTorrentRow;
 }
 
 - (void)connectToPlayQueueController:(VLCPlayQueueController *)playQueueController
@@ -68,6 +73,52 @@ static NSString *VLCPlayQueueCellIdentifier = @"VLCPlayQueueCellIdentifier";
         NSFilenamesPboardType
     ]];
     [self playQueueUpdated];
+
+    // Refresh the torrent download percentage of the playing item even though
+    // the access module cannot push input-item events.
+    __weak typeof(self) weakSelf = self;
+    _torrentProgressTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
+                                                            repeats:YES
+                                                              block:^(NSTimer *timer) {
+        (void)timer;
+        [weakSelf refreshTorrentProgress];
+    }];
+}
+
+- (void)dealloc
+{
+    [_torrentProgressTimer invalidate];
+}
+
+- (void)refreshTorrentProgress
+{
+    const size_t index = _playQueueController.currentPlayQueueIndex;
+    if (index >= _playQueueModel.numberOfPlayQueueItems) {
+        _lastTorrentPercent = nil;
+        return;
+    }
+    VLCPlayQueueItem * const item = [_playQueueModel playQueueItemAtIndex:(NSInteger)index];
+    input_item_t * const inputItem = item.inputItem.vlcInputItem;
+    if (inputItem == NULL) {
+        return;
+    }
+    char * const percent = input_item_GetInfo(inputItem, ".torrent", "percent");
+    if (percent == NULL) {
+        return;
+    }
+    NSString * const percentString = [NSString stringWithUTF8String:percent];
+    free(percent);
+    if (percentString.length == 0) {
+        return;
+    }
+    if (_lastTorrentPercent != nil
+        && [_lastTorrentPercent isEqualToString:percentString]
+        && _lastTorrentRow == index) {
+        return;
+    }
+    _lastTorrentPercent = percentString;
+    _lastTorrentRow = index;
+    [self playQueueItemsUpdatedAtIndex:index count:1];
 }
 
 - (NSInteger)selectedRow

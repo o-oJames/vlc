@@ -32,6 +32,10 @@
 #import "playqueue/VLCPlayerController.h"
 #import "playqueue/VLCPlayQueueController.h"
 
+#import "library/VLCInputItem.h"
+
+#import <vlc_input_item.h>
+
 #import "views/VLCUIUnits.h"
 
 @interface VLCPlaybackProgressSliderCell ()
@@ -47,9 +51,17 @@
     enum vlc_player_abloop _abLoopState;
     CGFloat _aToBLoopAMarkPosition; // Position of the A loop mark as a fraction of slider width
     CGFloat _aToBLoopBMarkPosition; // Position of the B loop mark as a fraction of slider width
+
+    NSArray<NSValue *> *_downloadedRanges; // Normalized [start,end] downloaded piece ranges
+    NSString *_lastMapString;              // Last parsed piece-map string
+    input_item_t *_mapItem;                // Input item the current map belongs to
+    CFAbsoluteTime _lastMapPoll;           // Throttle for map polling
+    NSTimer *_mapTimer;                    // Periodic map refresh (paused/buffering)
 }
 
 - (void)displayLink:(CVDisplayLinkRef)displayLink tickWithTime:(const CVTimeStamp *)inNow;
+- (void)refreshDownloadMap;
+- (nullable NSArray<NSValue *> *)parseMapString:(NSString *)mapString;
 
 @end
 
@@ -85,12 +97,23 @@ static CVReturn DisplayLinkCallback(CVDisplayLinkRef displayLink,
                                selector:@selector(abLoopStateChanged:)
                                    name:VLCPlayerABLoopStateChanged
                                  object:nil];
+
+        // Refresh the torrent download map even while paused or buffering,
+        // when the slider is not otherwise being redrawn.
+        __weak typeof(self) weakSelf = self;
+        _mapTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
+                                                    repeats:YES
+                                                      block:^(NSTimer *timer) {
+            (void)timer;
+            [weakSelf refreshDownloadMap];
+        }];
     }
     return self;
 }
 
 - (void)dealloc
 {
+    [_mapTimer invalidate];
     CVDisplayLinkRelease(_displayLink);
 }
 
@@ -154,6 +177,8 @@ static CVReturn DisplayLinkCallback(CVDisplayLinkRef displayLink,
 {
     static const CGFloat trackBorderRadius = 1;
 
+    [self refreshDownloadMap];
+
     // Empty Track Drawing
     NSBezierPath * const emptyTrackPath =
         [NSBezierPath bezierPathWithRoundedRect:rect
@@ -161,6 +186,25 @@ static CVReturn DisplayLinkCallback(CVDisplayLinkRef displayLink,
                                         yRadius:trackBorderRadius];
     [_emptySliderBackgroundColor setFill];
     [emptyTrackPath fill];
+
+    // Downloaded-but-unplayed ranges (torrent streaming availability), drawn
+    // as a faint accent tint so the user can see which parts can be seeked to
+    // and played instantly.
+    if (_downloadedRanges.count > 0) {
+        [NSGraphicsContext saveGraphicsState];
+        [emptyTrackPath addClip];
+        [[NSColor.VLCAccentColor colorWithAlphaComponent:0.30] setFill];
+        for (NSValue *range in _downloadedRanges) {
+            const CGPoint p = range.pointValue;
+            const NSRect rangeRect =
+                NSMakeRect(rect.origin.x + p.x * rect.size.width,
+                           rect.origin.y,
+                           (p.y - p.x) * rect.size.width,
+                           rect.size.height);
+            NSRectFill(rangeRect);
+        }
+        [NSGraphicsContext restoreGraphicsState];
+    }
 
     if (self.knobHidden) {
         return;
@@ -179,6 +223,81 @@ static CVReturn DisplayLinkCallback(CVDisplayLinkRef displayLink,
 
     [NSColor.VLCAccentColor setFill];
     [filledTrackPath fill];
+}
+
+#pragma mark -
+#pragma mark Torrent download map
+
+- (void)refreshDownloadMap
+{
+    const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - _lastMapPoll < 0.4) {
+        return;
+    }
+    _lastMapPoll = now;
+
+    VLCPlayerController * const playerController =
+        VLCMain.sharedInstance.playQueueController.playerController;
+    input_item_t * const item = playerController.currentMedia.vlcInputItem;
+
+    if (item != _mapItem) {
+        _mapItem = item;
+        _lastMapString = nil;
+        if (_downloadedRanges.count > 0) {
+            _downloadedRanges = nil;
+            self.controlView.needsDisplay = YES;
+        }
+    }
+    if (item == NULL) {
+        return;
+    }
+
+    char * const value = input_item_GetInfo(item, ".torrent", "map");
+    if (value == NULL) {
+        return;
+    }
+    NSString * const mapString = [NSString stringWithUTF8String:value];
+    free(value);
+
+    // An empty value can mean the category is mid-update: keep the last map.
+    if (mapString.length == 0) {
+        return;
+    }
+    if (_lastMapString != nil && [mapString isEqualToString:_lastMapString]) {
+        return;
+    }
+    _lastMapString = mapString;
+    _downloadedRanges = [self parseMapString:mapString];
+    self.controlView.needsDisplay = YES;
+}
+
+- (nullable NSArray<NSValue *> *)parseMapString:(NSString *)mapString
+{
+    // Format: "<total>;<a>-<b>,<c>,<d>-<e>" (piece indices relative to file).
+    NSArray<NSString *> * const parts = [mapString componentsSeparatedByString:@";"];
+    if (parts.count != 2) {
+        return nil;
+    }
+    const NSInteger total = parts[0].integerValue;
+    if (total <= 0) {
+        return nil;
+    }
+
+    NSMutableArray<NSValue *> * const ranges = [NSMutableArray array];
+    for (NSString *range in [parts[1] componentsSeparatedByString:@","]) {
+        if (range.length == 0) {
+            continue;
+        }
+        NSArray<NSString *> * const bounds = [range componentsSeparatedByString:@"-"];
+        const NSInteger a = bounds[0].integerValue;
+        const NSInteger b = bounds.count > 1 ? bounds[1].integerValue : a;
+        const CGFloat start = (CGFloat)a / (CGFloat)total;
+        const CGFloat end = (CGFloat)(b + 1) / (CGFloat)total;
+        if (end > start) {
+            [ranges addObject:[NSValue valueWithPoint:NSMakePoint(start, end)]];
+        }
+    }
+    return ranges;
 }
 
 #pragma mark -

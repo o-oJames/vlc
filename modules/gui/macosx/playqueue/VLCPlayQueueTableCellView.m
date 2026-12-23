@@ -39,6 +39,7 @@
 
 #import <vlc_common.h>
 #import <vlc_configuration.h>
+#import <vlc_input_item.h>
 
 NSString * const VLCDisplayTrackNumberPlayQueueKey = @"VLCDisplayTrackNumberPlayQueueKey";
 NSString * const VLCDisplayTrackNumberPlayQueueSettingChanged = @"VLCDisplayTrackNumberPlayQueueSettingChanged";
@@ -145,13 +146,31 @@ NSString * const VLCDisplayTrackNumberPlayQueueSettingChanged = @"VLCDisplayTrac
         songDetailString = item.artistName;
     }
 
+    // Torrent download progress: a small percentage subline beneath the title.
+    NSString *torrentProgressString = nil;
+    if (inputItem != nil) {
+        char * const percent = input_item_GetInfo(inputItem.vlcInputItem, ".torrent", "percent");
+        if (percent != NULL) {
+            NSString * const percentString = [NSString stringWithUTF8String:percent];
+            free(percent);
+            if (percentString.length > 0) {
+                torrentProgressString = [NSString stringWithFormat:@"%@%% downloaded", percentString];
+            }
+        }
+    }
+    if (torrentProgressString != nil) {
+        songDetailString = songDetailString.length > 0
+            ? [NSString stringWithFormat:@"%@ · %@", songDetailString, torrentProgressString]
+            : torrentProgressString;
+    }
+
     if (songDetailString && ![songDetailString isEqualToString:@""]) {
         self.mediaTitleTextField.hidden = YES;
         self.secondaryMediaTitleTextField.hidden = NO;
         self.artistTextField.hidden = NO;
         self.secondaryMediaTitleTextField.stringValue = playTitle;
         self.artistTextField.stringValue = songDetailString;
-        self.audioMediaTypeIndicator.hidden = NO;
+        self.audioMediaTypeIndicator.hidden = torrentProgressString != nil;
 
         self.audioArtworkImageView.hidden = NO;
         self.mediaImageView.hidden = YES;

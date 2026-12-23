@@ -462,7 +462,7 @@ libnfs_plugin_la_LDFLAGS = $(AM_LDFLAGS) $(access_RPATH)
 access_PLUGINS += $(LTLIBnfs)
 EXTRA_LTLIBRARIES += libnfs_plugin.la
 
-libtorrent_plugin_la_SOURCES = access/torrent.cpp access/torrent_common.h access/torrent_memory.hpp access/torrent_memory.hpp
+libtorrent_plugin_la_SOURCES = access/torrent.cpp access/torrent_common.h access/torrent_cache.h access/torrent_memory.hpp
 libtorrent_plugin_la_CPPFLAGS = $(AM_CPPFLAGS) $(LIBTORRENT_CFLAGS)
 libtorrent_plugin_la_LIBADD = $(LIBTORRENT_LIBS) $(SOCKET_LIBS)
 libtorrent_plugin_la_LDFLAGS = $(AM_LDFLAGS) $(access_RPATH)

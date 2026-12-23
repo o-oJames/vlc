@@ -108,6 +108,12 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
     NSString *_subPath;
     NSString *_MRL;
     NSMutableArray *_displayInfos;
+    NSButton *_torrentMemoryOnlyCheckbox;
+    NSPopUpButton *_torrentCacheResolutionPopup;
+    NSTextField *_torrentCacheResolutionLabel;
+    NSButton *_netTorrentMemoryOnlyCheckbox;
+    NSPopUpButton *_netTorrentCacheResolutionPopup;
+    NSTextField *_netTorrentCacheResolutionLabel;
 }
 
 @property (readwrite, assign) NSString *MRL;
@@ -132,6 +138,8 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
     [self.window setCollectionBehavior: NSWindowCollectionBehaviorFullScreenAuxiliary];
 
     [self initStrings];
+
+    [self setupTorrentOptions];
 
     // setup start / stop time fields
     [_fileStartTimeTextField setFormatter:[[VLCPositionFormatter alloc] init]];
@@ -358,6 +366,7 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
             [self.okButton setEnabled: YES];
         else
             [self.okButton setEnabled: NO];
+        [self updateTorrentOptionsVisibility];
     });
 }
 
@@ -417,6 +426,19 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
         }
         else if ([[[_captureModePopup selectedItem] title] isEqualToString: _NS("Input Devices")]) {
             [self avDeviceOptionsToArray:options];
+        }
+    }
+
+    if ([self isTorrentMRL:inputMetadata.MRLString]) {
+        if ([self selectedTorrentMemoryOnly]) {
+            [options addObject: @"torrent-memory-only=1"];
+        } else {
+            const NSInteger resolution = [self selectedTorrentCacheResolution];
+            [options addObject:
+                [NSString stringWithFormat:@"torrent-cache-resolution=%ld",
+                                           (long)resolution]];
+            if (resolution > 0)
+                [options addObject: @"torrent-keep-download=0"];
         }
     }
 
@@ -500,6 +522,8 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
         [_netHTTPURLTextField selectText:nil];
     } else if ([identifier isEqualToString: VLCOpenCaptureTabViewId])
         [self openCaptureModeChanged: nil];
+
+    [self updateTorrentOptionsVisibility];
 }
 
 - (IBAction)expandMRLfieldAction:(id)sender
@@ -549,7 +573,7 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
     NSOpenPanel *openPanel = [NSOpenPanel openPanel];
     [openPanel setAllowsMultipleSelection: YES];
     [openPanel setCanChooseDirectories: YES];
-    [openPanel setAllowedFileTypes:[NSString extensionsArrayFromVLCStyleString:EXTENSIONS_MEDIA]];
+    [openPanel setAllowedFileTypes:[self openPanelAllowedFileTypes]];
     [openPanel setTitle: _NS("Open File")];
     [openPanel setPrompt: _NS("Open")];
 
@@ -592,6 +616,145 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
 #pragma mark -
 #pragma mark File Panel
 
+- (NSArray<NSString *> *)openPanelAllowedFileTypes
+{
+    /* Allow selecting torrent files in addition to regular media. */
+    NSMutableArray<NSString *> *types =
+        [[NSString extensionsArrayFromVLCStyleString:EXTENSIONS_MEDIA] mutableCopy];
+    [types addObject: @"torrent"];
+    return types;
+}
+
+- (BOOL)isTorrentMRL:(NSString *)mrl
+{
+    if (mrl.length == 0)
+        return NO;
+    NSString *lower = [mrl lowercaseString];
+    if ([lower hasPrefix:@"magnet:"] || [lower hasPrefix:@"torrent://"])
+        return YES;
+    return [[[mrl pathExtension] lowercaseString] isEqualToString:@"torrent"];
+}
+
+- (void)setupTorrentOptions
+{
+    [self setupTorrentOptionsInView:[self tabViewWithIdentifier:VLCOpenFileTabViewId]
+                            stacked:NO
+                          isNetwork:NO];
+    [self setupTorrentOptionsInView:[self tabViewWithIdentifier:VLCOpenNetworkTabViewId]
+                            stacked:YES
+                          isNetwork:YES];
+}
+
+- (void)updateTorrentOptionsVisibility
+{
+    const BOOL torrent = [self isTorrentMRL:self.MRL];
+    const BOOL memoryOnly = [_torrentMemoryOnlyCheckbox state] == NSControlStateValueOn;
+    const BOOL netMemoryOnly = [_netTorrentMemoryOnlyCheckbox state] == NSControlStateValueOn;
+
+    [_torrentMemoryOnlyCheckbox setHidden:!torrent];
+    [_torrentCacheResolutionLabel setHidden:!torrent || memoryOnly];
+    [_torrentCacheResolutionPopup setHidden:!torrent || memoryOnly];
+    [_torrentCacheResolutionPopup setEnabled:torrent && !memoryOnly];
+
+    [_netTorrentMemoryOnlyCheckbox setHidden:!torrent];
+    [_netTorrentCacheResolutionLabel setHidden:!torrent || netMemoryOnly];
+    [_netTorrentCacheResolutionPopup setHidden:!torrent || netMemoryOnly];
+    [_netTorrentCacheResolutionPopup setEnabled:torrent && !netMemoryOnly];
+}
+
+- (NSView *)tabViewWithIdentifier:(NSString *)identifier
+{
+    NSInteger index = [_tabView indexOfTabViewItemWithIdentifier:identifier];
+    if (index == NSNotFound)
+        return nil;
+    return [[_tabView tabViewItemAtIndex:index] view];
+}
+
+- (void)setupTorrentOptionsInView:(NSView *)view
+                         stacked:(BOOL)stacked
+                       isNetwork:(BOOL)isNetwork
+{
+    if (view == nil)
+        return;
+
+    NSRect memoryFrame = stacked ? NSMakeRect(15, 100, 525, 18)
+                                 : NSMakeRect(15, 48, 280, 18);
+    NSButton *memory = [[NSButton alloc] initWithFrame:memoryFrame];
+    [memory setButtonType:NSButtonTypeSwitch];
+    [memory setTitle:_NS("Play in memory only (don't save to disk)")];
+    [memory setFont:[NSFont messageFontOfSize:11]];
+    [memory setState:NSControlStateValueOff];
+    [memory setAutoresizingMask:NSViewWidthSizable];
+    [memory setHidden:YES];
+    [memory setTarget:self];
+    [memory setAction:@selector(torrentMemoryOnlyChanged:)];
+    [view addSubview:memory];
+
+    NSRect labelFrame = stacked ? NSMakeRect(15, 74, 110, 14)
+                                : NSMakeRect(300, 50, 100, 14);
+    NSTextField *resolutionLabel =
+        [NSTextField labelWithString:_NS("Cache resolution:")];
+    [resolutionLabel setFrame:labelFrame];
+    [resolutionLabel setFont:[NSFont messageFontOfSize:11]];
+    [resolutionLabel setHidden:YES];
+    [view addSubview:resolutionLabel];
+
+    NSRect popupFrame = stacked ? NSMakeRect(130, 70, 140, 22)
+                                : NSMakeRect(405, 46, 135, 22);
+    NSPopUpButton *resolutionPopup =
+        [[NSPopUpButton alloc] initWithFrame:popupFrame pullsDown:NO];
+    [resolutionPopup setFont:[NSFont messageFontOfSize:11]];
+    [resolutionPopup setAutoresizingMask:NSViewMinXMargin];
+    [resolutionPopup setHidden:YES];
+    [resolutionPopup addItemWithTitle:_NS("Original")];
+    [[resolutionPopup lastItem] setRepresentedObject:@0];
+    NSArray<NSNumber *> *heights = @[@2160, @1440, @1080, @720, @480, @360];
+    for (NSNumber *height in heights) {
+        [resolutionPopup addItemWithTitle:
+            [NSString stringWithFormat:@"%dp", height.intValue]];
+        [[resolutionPopup lastItem] setRepresentedObject:height];
+    }
+    [resolutionPopup selectItemAtIndex:0];
+    [view addSubview:resolutionPopup];
+
+    if (isNetwork) {
+        _netTorrentMemoryOnlyCheckbox = memory;
+        _netTorrentCacheResolutionLabel = resolutionLabel;
+        _netTorrentCacheResolutionPopup = resolutionPopup;
+    } else {
+        _torrentMemoryOnlyCheckbox = memory;
+        _torrentCacheResolutionLabel = resolutionLabel;
+        _torrentCacheResolutionPopup = resolutionPopup;
+    }
+}
+
+- (IBAction)torrentMemoryOnlyChanged:(id)sender
+{
+    VLC_UNUSED(sender);
+    [self updateTorrentOptionsVisibility];
+}
+
+- (NSInteger)selectedTorrentCacheResolution
+{
+    NSPopUpButton *popup = nil;
+    NSString *identifier = [[_tabView selectedTabViewItem] identifier];
+    if ([identifier isEqualToString:VLCOpenNetworkTabViewId])
+        popup = _netTorrentCacheResolutionPopup;
+    else
+        popup = _torrentCacheResolutionPopup;
+
+    NSNumber *height = [[popup selectedItem] representedObject];
+    return height != nil ? height.integerValue : 0;
+}
+
+- (BOOL)selectedTorrentMemoryOnly
+{
+    NSString *identifier = [[_tabView selectedTabViewItem] identifier];
+    if ([identifier isEqualToString:VLCOpenNetworkTabViewId])
+        return [_netTorrentMemoryOnlyCheckbox state] == NSControlStateValueOn;
+    return [_torrentMemoryOnlyCheckbox state] == NSControlStateValueOn;
+}
+
 - (void)openFilePathChanged:(NSNotification *)o_notification
 {
     if (_filePath && [_filePath length] > 0) {
@@ -632,7 +795,7 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
     NSOpenPanel *openPanel = [NSOpenPanel openPanel];
     [openPanel setAllowsMultipleSelection: NO];
     [openPanel setCanChooseDirectories: YES];
-    [openPanel setAllowedFileTypes:[NSString extensionsArrayFromVLCStyleString:EXTENSIONS_MEDIA]];
+    [openPanel setAllowedFileTypes:[self openPanelAllowedFileTypes]];
     [openPanel setTitle: _NS("Open File")];
     [openPanel setPrompt: _NS("Open")];
     [openPanel beginSheetModalForWindow:[sender window] completionHandler:^(NSInteger returnCode) {

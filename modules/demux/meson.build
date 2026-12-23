@@ -403,7 +403,7 @@ vlc_modules += {
 if libtorrent_dep.found()
     vlc_modules += {
         'name' : 'torrent_playlist',
-        'sources' : files('playlist/torrent.cpp', '../access/torrent_common.h'),
+        'sources' : files('playlist/torrent.cpp', '../access/torrent_common.h', '../access/torrent_cache.h'),
         'dependencies' : [libtorrent_dep, threads_dep],
         'plugin_dir' : 'demux',
     }
@@ -715,5 +715,12 @@ vlc_modules += {
 vlc_modules += {
     'name' : 'noseek',
     'sources' : files('filter/noseek.c'),
+    'plugin_dir' : 'demux',
+}
+
+# torrent cache-first demux filter
+vlc_modules += {
+    'name' : 'torrent_cache',
+    'sources' : files('filter/torrent_cache.c'),
     'plugin_dir' : 'demux',
 }

@@ -181,9 +181,29 @@ static sout_stream_t *PCRSelectorNew( sout_stream_t *parent )
  *****************************************************************************/
 static int Control( sout_stream_t *p_stream, int i_query, va_list args )
 {
+    sout_stream_sys_t *p_sys = p_stream->p_sys;
+
     /* Fanout controls */
     switch( i_query )
     {
+        case SOUT_STREAM_IS_SYNCHRONOUS:
+        {
+            bool *pb = va_arg( args, bool * );
+            *pb = false;
+            duplicated_stream_t *dup_stream;
+            vlc_vector_foreach_ref( dup_stream, &p_sys->streams )
+            {
+                bool b;
+                if( sout_StreamControl( dup_stream->stream,
+                                        SOUT_STREAM_IS_SYNCHRONOUS, &b )
+                        == VLC_SUCCESS && b )
+                {
+                    *pb = true;
+                    break;
+                }
+            }
+            return VLC_SUCCESS;
+        }
         case SOUT_STREAM_ID_SPU_HIGHLIGHT:
         {
             sout_stream_id_sys_t *id = va_arg(args, void *);

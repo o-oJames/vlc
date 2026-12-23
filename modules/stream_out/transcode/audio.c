@@ -350,5 +350,18 @@ error:
         transcode_encoder_drain( id->encoder, out );
     }
 
+    /* Propagate end-of-sequence so downstream outputs (e.g. a torrent cache
+     * marker) can tell a clean finish from an interrupted one. */
+    if( !error && (in == NULL || (in->i_flags & BLOCK_FLAG_END_OF_SEQUENCE)) )
+    {
+        block_t *p_last = *out;
+        if( p_last != NULL )
+        {
+            while( p_last->p_next != NULL )
+                p_last = p_last->p_next;
+            p_last->i_flags |= BLOCK_FLAG_END_OF_SEQUENCE;
+        }
+    }
+
     return error ? VLC_EGENERIC : VLC_SUCCESS;
 }

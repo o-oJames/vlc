@@ -367,7 +367,17 @@ unsigned int CocoaKeyToVLC(unichar i_key)
 /* takes a good old const c string and converts it to NSString without UTF8 loss */
 
 NSString *toNSStr(const char *str) {
-    return str != NULL ? [NSString stringWithUTF8String:str] : @"";
+    if (str == NULL)
+        return @"";
+
+    NSString *nsstr = [NSString stringWithUTF8String:str];
+    if (nsstr == nil) {
+        /* Invalid UTF-8 (e.g. legacy-encoded media names): fall back to a
+         * lossless byte-preserving encoding so we never return nil, which
+         * would crash AppKit setters such as -[NSTextField setStringValue:]. */
+        nsstr = [NSString stringWithCString:str encoding:NSISOLatin1StringEncoding];
+    }
+    return nsstr != nil ? nsstr : @"";
 }
 
 bool fixIntfSettings(void)

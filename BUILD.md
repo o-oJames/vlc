@@ -185,11 +185,28 @@ Options (Preferences / command line):
 | `torrent-upload-rate` | 0 (unlimited) | max upload/seeding rate, KiB/s |
 | `torrent-keep-download` | on | keep data on disk for replay |
 | `torrent-memory-only` | off | buffer in RAM only; nothing touches disk |
+| `torrent-cache-resolution` | 0 (original) | transcode the disk cache to this height (360/480/720/1080/1440/2160) |
 
 Playback is progressive: the head of the file plus a read-ahead window
 is prioritized, and the file tail is prefetched early because container
 indexes (MP4 `moov`, MKV cues, AVI index) usually live at the end.
 Magnet metadata is cached in the user cache dir (`torrents/`).
+
+### Reduced-resolution disk cache
+
+When opening a `.torrent` or magnet link with disk caching enabled (i.e.
+*Play in memory only* is off), the Open dialog offers a **Cache resolution**
+popup. Choosing a height other than *Original* makes VLC transcode the media
+to that height while it plays, and keeps only the smaller transcoded copy in
+`<download dir>/.vlc-torrent-cache/`. The original torrent pieces are treated
+as temporary and removed after playback, so the retained disk footprint is the
+reduced-resolution cache rather than the full payload.
+
+A cache is reused on later opens only after it finished cleanly: the transcode
+writes a `.done` marker on end-of-stream. Seeking or stopping early drops the
+partial cache, so a later open re-transcodes instead of playing a partial file.
+Audio-only files are passed through the same path; pick *Original* to keep the
+untouched torrent payload.
 
 Note: a dev `VLC.app` may not be registered as the system `magnet:`
 scheme handler; pasting into Open Network always works.

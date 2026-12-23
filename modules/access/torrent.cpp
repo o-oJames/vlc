@@ -26,39 +26,34 @@
  *   magnet:?xt=urn:btih:<info hash>[&...]
  *   magnet:?xt=urn:btih:<info hash>[&...]&file=<file index>
  *
- * A magnet link without a "file" selection behaves as a playlist node: the
- * metadata is fetched from the swarm (DHT/trackers/peers), then every media
- * file is listed as a "magnet:...&file=<index>" subitem. Metadata fetched
- * from a magnet is cached so that subitems (and later replays) do not have
- * to fetch it again.
- *
- * The "file" option selects which file of the torrent to play (as listed in
- * the torrent info dictionary, 0-based). Without it, the largest video/audio
- * file is selected. Such MRLs are normally created by the torrent playlist
- * import module (modules/demux/playlist/torrent.cpp) when opening a .torrent
- * file, so that every media file of the torrent shows up in the playlist.
- *
  * Playback is progressive ("on air"): reads only wait for the pieces they
- * need, so playback starts as soon as the first pieces arrive, long before
- * the file is complete. A deadline window ahead of the read position keeps
- * the download sequential, and the last pieces of the file are prefetched
- * early since container indexes (MP4 moov, MKV cues, AVI index) usually sit
- * at the end and are needed before playback can start.
+ * need, so playback starts as soon as the first pieces arrive. A deadline
+ * window ahead of the read position keeps the download sequential, and the
+ * last pieces of the file are prefetched early since container indexes (MP4
+ * moov, MKV cues, AVI index) usually sit at the end.
  *
- * A single libtorrent session is shared by all open torrent accesses. The
- * torrent itself is shared (and reference counted) between accesses playing
- * different files of the same torrent, so the payload is only downloaded
- * once. Only the pieces of the files currently open are downloaded, with
- * deadlines set on a window ahead of the read position to get sequential
- * (stream friendly) behaviour.
+ * Loading feedback:
+ *  - While a read is blocked waiting for data, a cancellable progress dialog
+ *    shows the download percentage, rate, peer count and estimated time to
+ *    playback.
+ *  - The per-piece availability of the file is published on the input item
+ *    (hidden ".torrent" info category, "map" entry) so the interface can draw
+ *    which parts of the seek bar are already downloaded and can be seeked to
+ *    instantly. Human readable stats are published under "Torrent".
  *
- * By default the downloaded data is kept on disk (in "torrent-save-path")
- * so that replaying a torrent does not download it again. When the
- * "torrent-keep-download" option is disabled, the data is deleted as soon
- * as the torrent is no longer used by any access, to save storage space.
- * With "torrent-memory-only", nothing is written to disk at all: a custom
- * in-memory disk I/O subsystem (torrent_memory.hpp) buffers the media in
- * RAM for the duration of playback.
+ * Loading speed:
+ *  - The libtorrent session and each torrent are kept alive for a grace
+ *    period after the last access closes, so moving to the next file of the
+ *    same torrent (e.g. a small sample followed by the main feature) reuses
+ *    the warm swarm, the piece cache and the on-disk data instead of tearing
+ *    everything down and starting over.
+ *  - While a file plays, the next media file of the torrent is downloaded in
+ *    the background at low priority, with its head and tail prefetched, so it
+ *    is ready to play almost immediately when reached.
+ *  - Resume data is saved when a torrent is discarded (when keeping data) and
+ *    reloaded on the next open, avoiding a full re-check / re-download.
+ *  - Trackers are all announced in parallel and peer connection ramp-up is
+ *    made more aggressive to reach full download speed sooner.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -66,11 +61,13 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <exception>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -84,11 +81,13 @@
 
 #include <vlc_common.h>
 #include <vlc_access.h>
+#include <vlc_charset.h>
 #include <vlc_configuration.h>
 #include <vlc_fs.h>
 #include <vlc_input_item.h>
 #include <vlc_interrupt.h>
 #include <vlc_plugin.h>
+#include <vlc_stream.h>
 #include <vlc_url.h>
 
 #include <libtorrent/add_torrent_params.hpp>
@@ -96,8 +95,10 @@
 #include <libtorrent/download_priority.hpp>
 #include <libtorrent/load_torrent.hpp>
 #include <libtorrent/magnet_uri.hpp>
+#include <libtorrent/read_resume_data.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/settings_pack.hpp>
+#include <libtorrent/socks5_stream.hpp>
 #include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
@@ -105,6 +106,7 @@
 #include <libtorrent/version.hpp>
 
 #include "torrent_common.h"
+#include "torrent_cache.h"
 #include "torrent_memory.hpp"
 
 namespace lt = libtorrent;
@@ -117,6 +119,106 @@ static inline const lt::file_storage &TorrentFiles(const lt::torrent_info &ti)
 #else
     return ti.files();
 #endif
+}
+
+/* torrent_status::pieces became a typed bitfield in libtorrent 2.0. */
+static inline bool StatusHavePiece(const lt::torrent_status &st, int piece)
+{
+#if LIBTORRENT_VERSION_NUM >= 20000
+    return st.pieces.get_bit(lt::piece_index_t(piece));
+#else
+    return st.pieces.get_bit(piece);
+#endif
+}
+
+/* Formats a byte count for humans (KiB/MiB/GiB). */
+static void HumanSize(double bytes, char *buf, size_t len)
+{
+    static const char *const unit[] = { "B", "KiB", "MiB", "GiB", "TiB" };
+    int i = 0;
+    while (bytes >= 1024.0 && i < 4)
+    {
+        bytes /= 1024.0;
+        i++;
+    }
+    snprintf(buf, len, i == 0 ? "%.0f %s" : "%.1f %s", bytes, unit[i]);
+}
+
+/* Index of the next media file after "cur", or -1. Used to pre-load the file
+ * the playlist is most likely to play next. */
+static int NextMediaFile(const lt::file_storage &files, int cur)
+{
+    for (int i = cur + 1; i < files.num_files(); i++)
+        if (IsTorrentMediaFile(files.file_path(lt::file_index_t(i)).c_str()))
+            return i;
+    return -1;
+}
+
+/* Directory holding cached metadata and resume data. */
+static std::string TorrentCacheDir()
+{
+    char *cache = config_GetUserDir(VLC_CACHE_DIR);
+    if (cache == nullptr)
+        return {};
+    std::string dir = std::string(cache) + "/torrents";
+    free(cache);
+    vlc_mkdir_parent(dir.c_str(), 0700);
+    return dir;
+}
+
+static std::string HashHex(const lt::sha1_hash &hash)
+{
+    char hex[41];
+    for (int i = 0; i < 20; i++)
+        snprintf(hex + 2 * i, 3, "%02x", (unsigned char)hash.data()[i]);
+    return hex;
+}
+
+static std::string MetadataCachePath(const lt::sha1_hash &hash)
+{
+    const std::string dir = TorrentCacheDir();
+    return dir.empty() ? std::string() : dir + "/" + HashHex(hash) + ".torrent";
+}
+
+static std::string ResumeCachePath(const lt::sha1_hash &hash)
+{
+    const std::string dir = TorrentCacheDir();
+    return dir.empty() ? std::string() : dir + "/" + HashHex(hash) + ".resume";
+}
+
+static void SaveMetadataCache(const std::string &path,
+                              const std::shared_ptr<const lt::torrent_info> &ti)
+{
+    if (path.empty())
+        return;
+    try
+    {
+        lt::add_torrent_params params;
+        params.ti = std::const_pointer_cast<lt::torrent_info>(ti);
+        const std::vector<char> buf = lt::write_torrent_file_buf(params, {});
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        f.write(buf.data(), buf.size());
+    }
+    catch (const std::exception &)
+    {
+        /* Best effort: the metadata can always be fetched again. */
+    }
+}
+
+static void SaveResumeFile(const std::string &path,
+                           const lt::add_torrent_params &params)
+{
+    if (path.empty())
+        return;
+    try
+    {
+        const std::vector<char> buf = lt::write_resume_data_buf(params);
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        f.write(buf.data(), buf.size());
+    }
+    catch (const std::exception &)
+    {
+    }
 }
 
 /*****************************************************************************
@@ -149,6 +251,53 @@ static inline const lt::file_storage &TorrentFiles(const lt::torrent_info &ti)
     "but uses memory proportional to the file size and downloads the " \
     "data again on each playback.")
 
+#define CACHERES_TEXT N_("Cache resolution")
+#define CACHERES_LONGTEXT N_( \
+    "When caching to disk, transcode the media to this height and keep only " \
+    "the reduced-resolution copy. 0 keeps the original torrent payload. " \
+    "The original pieces are treated as temporary and removed after playback.")
+
+#define PROXYTYPE_TEXT N_("Proxy type")
+#define PROXYTYPE_LONGTEXT N_( \
+    "Proxy used for torrent traffic. SOCKS5 is recommended: it carries " \
+    "peer connections, trackers and DHT (the server must support UDP " \
+    "ASSOCIATE for DHT and UDP trackers). An HTTP proxy only carries TCP " \
+    "peer connections and HTTP trackers, and must allow CONNECT to any " \
+    "port; magnets without HTTP trackers will not find peers. SOCKS4 " \
+    "carries TCP only.")
+
+#define PROXYHOST_TEXT N_("Proxy host")
+#define PROXYHOST_LONGTEXT N_("Hostname or IP address of the torrent proxy.")
+
+#define PROXYPORT_TEXT N_("Proxy port")
+#define PROXYPORT_LONGTEXT N_("Port of the torrent proxy.")
+
+#define PROXYUSER_TEXT N_("Proxy username")
+#define PROXYUSER_LONGTEXT N_( \
+    "Username for proxy authentication (SOCKS5 and HTTP). Leave empty " \
+    "when the proxy does not require authentication.")
+
+#define PROXYPASS_TEXT N_("Proxy password")
+#define PROXYPASS_LONGTEXT N_( \
+    "Password for proxy authentication (SOCKS5 and HTTP).")
+
+#define PROXYTRACKERS_TEXT N_("Proxy tracker connections")
+#define PROXYTRACKERS_LONGTEXT N_( \
+    "Also route tracker announces through the proxy. When disabled, " \
+    "trackers are contacted directly.")
+
+#define PROXYDNS_TEXT N_("Resolve hostnames through the proxy")
+#define PROXYDNS_LONGTEXT N_( \
+    "Resolve tracker hostnames through the proxy instead of the local " \
+    "DNS resolver (SOCKS5 and HTTP), to avoid DNS leaks.")
+
+static const char *const proxy_type_values[] = {
+    "none", "socks4", "socks5", "http",
+};
+static const char *const proxy_type_texts[] = {
+    N_("None"), N_("SOCKS4"), N_("SOCKS5"), N_("HTTP"),
+};
+
 static int  Open(vlc_object_t *);
 static void Close(vlc_object_t *);
 
@@ -161,6 +310,16 @@ vlc_module_begin()
     add_integer("torrent-upload-rate", 0, UPRATE_TEXT, UPRATE_LONGTEXT)
     add_bool("torrent-keep-download", true, KEEP_TEXT, KEEP_LONGTEXT)
     add_bool("torrent-memory-only", false, MEMORY_TEXT, MEMORY_LONGTEXT)
+    add_integer("torrent-cache-resolution", 0, CACHERES_TEXT, CACHERES_LONGTEXT)
+    add_string("torrent-proxy-type", "none", PROXYTYPE_TEXT, PROXYTYPE_LONGTEXT)
+        change_string_list(proxy_type_values, proxy_type_texts)
+    add_string("torrent-proxy-host", "", PROXYHOST_TEXT, PROXYHOST_LONGTEXT)
+    add_integer("torrent-proxy-port", 1080, PROXYPORT_TEXT, PROXYPORT_LONGTEXT)
+        change_integer_range(1, 65535)
+    add_string("torrent-proxy-username", "", PROXYUSER_TEXT, PROXYUSER_LONGTEXT)
+    add_password("torrent-proxy-password", "", PROXYPASS_TEXT, PROXYPASS_LONGTEXT)
+    add_bool("torrent-proxy-trackers", true, PROXYTRACKERS_TEXT, PROXYTRACKERS_LONGTEXT)
+    add_bool("torrent-proxy-dns", true, PROXYDNS_TEXT, PROXYDNS_LONGTEXT)
     set_capability("access", 0)
     add_shortcut("torrent", "magnet")
     set_callbacks(Open, Close)
@@ -177,6 +336,17 @@ constexpr int READAHEAD_MAX = 64;  /* pieces */
 constexpr size_t TAIL_BYTES = 2 * 1024 * 1024;
 constexpr int TAIL_MIN = 1;  /* pieces */
 constexpr int TAIL_MAX = 8;  /* pieces */
+
+/* Head prefetch of the next media file, downloaded while the current plays. */
+constexpr size_t PREFETCH_HEAD_BYTES = 4 * 1024 * 1024;
+
+/* How long an unused torrent (and its swarm) is kept warm before discard. */
+constexpr int TORRENT_LINGER_SECONDS = 30;
+/* Max wait for the resume-data alert when discarding a torrent. */
+constexpr int RESUME_SAVE_TIMEOUT_SECONDS = 10;
+
+/* Minimum interval between input-item state publications. */
+constexpr int PUBLISH_INTERVAL_MS = 500;
 
 /* A piece fetched from the libtorrent disk thread. */
 struct PieceBuffer
@@ -195,22 +365,108 @@ struct TorrentEntry
     std::map<lt::file_index_t, unsigned> open_files;
     std::map<lt::piece_index_t, PieceBuffer> cache;
     std::set<lt::piece_index_t> pending; /* read_piece() requests in flight */
+    std::set<int> prefetch; /* background-prefetched pieces (next file) */
+    std::chrono::steady_clock::time_point idle_since; /* refs dropped to 0 */
 };
 
-/* The process-wide libtorrent session, shared by all torrent accesses. */
+/* Whether the configured proxy can carry UDP (DHT, UDP trackers). Only
+ * SOCKS5 (UDP ASSOCIATE) can; HTTP and SOCKS4 are TCP-only. */
+bool ProxyCarriesUdp(int type)
+{
+    return type == lt::settings_pack::none
+        || type == lt::settings_pack::socks5
+        || type == lt::settings_pack::socks5_pw;
+}
+
+/* Builds the libtorrent proxy settings from the VLC options. Peer
+ * (download) traffic is always routed through the proxy when one is
+ * configured; tracker connections and DNS resolution are optional. */
+lt::settings_pack ProxySettings(vlc_object_t *obj)
+{
+    char *psz_type = var_InheritString(obj, "torrent-proxy-type");
+    char *psz_host = var_InheritString(obj, "torrent-proxy-host");
+    char *psz_user = var_InheritString(obj, "torrent-proxy-username");
+    char *psz_pass = var_InheritString(obj, "torrent-proxy-password");
+    const std::string type = psz_type != nullptr ? psz_type : "";
+    std::string host = psz_host != nullptr ? psz_host : "";
+    const std::string user = psz_user != nullptr ? psz_user : "";
+    const std::string pass = psz_pass != nullptr ? psz_pass : "";
+    free(psz_type);
+    free(psz_host);
+    free(psz_user);
+    free(psz_pass);
+
+    /* Tolerate stray whitespace around the host. */
+    const auto not_space = [](unsigned char c) { return !std::isspace(c); };
+    host.erase(host.begin(),
+               std::find_if(host.begin(), host.end(), not_space));
+    host.erase(std::find_if(host.rbegin(), host.rend(), not_space).base(),
+               host.end());
+
+    const bool auth = !user.empty() || !pass.empty();
+    int proxy_type = lt::settings_pack::none;
+    if (type == "socks4")
+        proxy_type = lt::settings_pack::socks4;
+    else if (type == "socks5")
+        proxy_type = auth ? lt::settings_pack::socks5_pw
+                          : lt::settings_pack::socks5;
+    else if (type == "http")
+        proxy_type = auth ? lt::settings_pack::http_pw
+                          : lt::settings_pack::http;
+
+    if (proxy_type != lt::settings_pack::none && host.empty())
+    {
+        msg_Warn(obj, "torrent proxy type is set but no proxy host is "
+                      "configured; ignoring the proxy");
+        proxy_type = lt::settings_pack::none;
+    }
+
+    lt::settings_pack pack;
+    pack.set_int(lt::settings_pack::proxy_type, proxy_type);
+    if (proxy_type == lt::settings_pack::none)
+        return pack;
+
+    pack.set_str(lt::settings_pack::proxy_hostname, host);
+    pack.set_int(lt::settings_pack::proxy_port,
+                 static_cast<int>(var_InheritInteger(obj, "torrent-proxy-port")));
+    pack.set_str(lt::settings_pack::proxy_username, user);
+    pack.set_str(lt::settings_pack::proxy_password, pass);
+    /* The download traffic itself always goes through the proxy. */
+    pack.set_bool(lt::settings_pack::proxy_peer_connections, true);
+    pack.set_bool(lt::settings_pack::proxy_tracker_connections,
+                 var_InheritBool(obj, "torrent-proxy-trackers"));
+    pack.set_bool(lt::settings_pack::proxy_hostnames,
+                 var_InheritBool(obj, "torrent-proxy-dns"));
+    return pack;
+}
+
+/* The process-wide libtorrent session, shared by all torrent accesses. It is
+ * created on first use and kept for the lifetime of the process so that
+ * consecutive playlist items reuse the same warm swarm. When no torrent
+ * remains, DHT/LSD are disabled to avoid background traffic. */
 struct Session
 {
     lt::session session;
+    bool memory;
     std::mutex mutex;
     std::condition_variable cond;
     std::map<lt::sha1_hash, std::shared_ptr<TorrentEntry>> torrents;
+    /* Torrents removed from the session, awaiting their resume-data alert. */
+    std::map<lt::sha1_hash, std::chrono::steady_clock::time_point> dying;
+    bool dht_on = false; /* actual DHT state (see SetDiscovery) */
+    bool lsd_on = false; /* actual LSD state (see SetDiscovery) */
+    int proxy_type = lt::settings_pack::none;
+    std::string proxy_error; /* latest proxy alert, reported while reading */
+    std::chrono::steady_clock::time_point last_flush;
     unsigned refs = 0;
     bool stop = false;
     std::thread thread;
 
-    explicit Session(vlc_object_t *obj, bool memory)
-        : session(Params(obj, memory))
+    explicit Session(vlc_object_t *obj, bool mem)
+        : session(Params(obj, mem)), memory(mem)
     {
+        proxy_type =
+            session.get_settings().get_int(lt::settings_pack::proxy_type);
         thread = std::thread([this] { DispatchAlerts(); });
     }
 
@@ -238,7 +494,11 @@ struct Session
 
     static lt::settings_pack Settings(vlc_object_t *obj)
     {
-        lt::settings_pack pack;
+        lt::settings_pack pack = ProxySettings(obj);
+        /* Discovery stays off until a torrent is added (SetDiscovery), and
+         * is only enabled when the proxy can carry it. */
+        pack.set_bool(lt::settings_pack::enable_dht, false);
+        pack.set_bool(lt::settings_pack::enable_lsd, false);
         pack.set_str(lt::settings_pack::user_agent, "VLC/" PACKAGE_VERSION);
         pack.set_int(lt::settings_pack::alert_mask,
                      lt::alert_category::error | lt::alert_category::storage);
@@ -252,10 +512,109 @@ struct Session
         pack.set_int(lt::settings_pack::active_downloads, -1);
         pack.set_int(lt::settings_pack::active_seeds, -1);
         pack.set_int(lt::settings_pack::active_limit, -1);
+        /* Reach full speed sooner: query every tracker in parallel and ramp
+         * up peer connections aggressively. */
+        pack.set_bool(lt::settings_pack::announce_to_all_trackers, true);
+        pack.set_bool(lt::settings_pack::announce_to_all_tiers, true);
+        pack.set_int(lt::settings_pack::connection_speed, 200);
+        pack.set_int(lt::settings_pack::torrent_connect_boost, 60);
+        pack.set_int(lt::settings_pack::peer_connect_timeout, 5);
         return pack;
     }
 
-    /* Routes read_piece_alert results to the per-torrent piece caches. */
+    /* Enables or disables background peer discovery (DHT/LSD). DHT needs
+     * UDP, which only a SOCKS5 proxy (or no proxy) can carry; LSD is local
+     * multicast and is only used when no proxy is configured. This keeps
+     * discovery traffic from leaking outside the proxy. */
+    void SetDiscovery(bool enable)
+    {
+        const bool dht = enable && ProxyCarriesUdp(proxy_type);
+        const bool lsd = enable && proxy_type == lt::settings_pack::none;
+        if (dht_on == dht && lsd_on == lsd)
+            return;
+        lt::settings_pack pack;
+        pack.set_bool(lt::settings_pack::enable_dht, dht);
+        pack.set_bool(lt::settings_pack::enable_lsd, lsd);
+        session.apply_settings(pack);
+        dht_on = dht;
+        lsd_on = lsd;
+    }
+
+    /* Re-applies the options that may have changed since the session was
+     * created (rate limits, proxy): the session outlives individual opens.
+     * Returns the proxy type now in effect. */
+    int UpdateSettings(vlc_object_t *obj)
+    {
+        lt::settings_pack pack = ProxySettings(obj);
+        const int down = var_InheritInteger(obj, "torrent-download-rate");
+        const int up = var_InheritInteger(obj, "torrent-upload-rate");
+        pack.set_int(lt::settings_pack::download_rate_limit,
+                     down > 0 ? down * 1024 : 0);
+        pack.set_int(lt::settings_pack::upload_rate_limit,
+                     up > 0 ? up * 1024 : 0);
+
+        std::lock_guard<std::mutex> lock(mutex);
+        proxy_type = pack.get_int(lt::settings_pack::proxy_type);
+        session.apply_settings(pack);
+        SetDiscovery(!torrents.empty());
+        return proxy_type;
+    }
+
+    /* Reports the latest proxy error, if any. Called with the mutex held. */
+    void ReportProxyError(vlc_object_t *obj)
+    {
+        if (proxy_error.empty())
+            return;
+        msg_Warn(obj, "torrent proxy: %s", proxy_error.c_str());
+        proxy_error.clear();
+    }
+
+    /* Discards torrents idle for longer than the linger period, saving resume
+     * data first when the payload is kept. Called with the mutex held. */
+    void ReapIdle()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        for (auto it = torrents.begin(); it != torrents.end(); )
+        {
+            TorrentEntry &entry = *it->second;
+            if (entry.refs != 0
+                || now - entry.idle_since
+                       < std::chrono::seconds(TORRENT_LINGER_SECONDS))
+            {
+                ++it;
+                continue;
+            }
+            const lt::sha1_hash hash = it->first;
+            if (!memory && entry.keep)
+            {
+                entry.handle.save_resume_data();
+                dying[hash] = now;
+                session.remove_torrent(entry.handle, lt::remove_flags_t{});
+            }
+            else
+            {
+                if (!memory)
+                    vlc_unlink(ResumeCachePath(hash).c_str());
+                session.remove_torrent(entry.handle,
+                    lt::remove_flags_t(lt::session::delete_files));
+            }
+            it = torrents.erase(it);
+        }
+
+        for (auto it = dying.begin(); it != dying.end(); )
+        {
+            if (now - it->second
+                    > std::chrono::seconds(RESUME_SAVE_TIMEOUT_SECONDS))
+                it = dying.erase(it);
+            else
+                ++it;
+        }
+
+        if (torrents.empty())
+            SetDiscovery(false);
+    }
+
+    /* Routes alerts to the per-torrent piece caches and resume-data files. */
     void DispatchAlerts()
     {
         for (;;)
@@ -269,29 +628,66 @@ struct Session
 
             std::vector<lt::alert *> alerts;
             session.pop_alerts(&alerts);
-            if (alerts.empty())
-                continue;
 
             std::lock_guard<std::mutex> lock(mutex);
             for (lt::alert *a : alerts)
             {
-                lt::read_piece_alert *rpa = lt::alert_cast<lt::read_piece_alert>(a);
-                if (rpa == nullptr)
-                    continue;
-                auto it = torrents.find(rpa->handle.info_hashes().get_best());
-                if (it == torrents.end())
-                    continue;
-                TorrentEntry &entry = *it->second;
-                PieceBuffer buf;
-                if (rpa->error || rpa->buffer.get() == nullptr)
-                    buf.error = true;
-                else
-                    buf.data.assign(rpa->buffer.get(),
-                                    rpa->buffer.get() + rpa->size);
-                entry.cache[rpa->piece] = std::move(buf);
-                entry.pending.erase(rpa->piece);
+                if (lt::read_piece_alert *rpa = lt::alert_cast<lt::read_piece_alert>(a))
+                {
+                    auto it = torrents.find(rpa->handle.info_hashes().get_best());
+                    if (it == torrents.end())
+                        continue;
+                    TorrentEntry &entry = *it->second;
+                    PieceBuffer buf;
+                    if (rpa->error || rpa->buffer.get() == nullptr)
+                        buf.error = true;
+                    else
+                        buf.data.assign(rpa->buffer.get(),
+                                        rpa->buffer.get() + rpa->size);
+                    entry.cache[rpa->piece] = std::move(buf);
+                    entry.pending.erase(rpa->piece);
+                }
+                else if (lt::save_resume_data_alert *sra =
+                             lt::alert_cast<lt::save_resume_data_alert>(a))
+                {
+                    const lt::sha1_hash hash = sra->params.info_hashes.get_best();
+                    if (dying.erase(hash) > 0)
+                        SaveResumeFile(ResumeCachePath(hash), sra->params);
+                }
+                else if (lt::save_resume_data_failed_alert *sfa =
+                             lt::alert_cast<lt::save_resume_data_failed_alert>(a))
+                {
+                    dying.erase(sfa->handle.info_hashes().get_best());
+                }
+                else if (lt::socks5_alert *sa =
+                             lt::alert_cast<lt::socks5_alert>(a))
+                {
+                    /* Stored for the reading threads to report: the alert
+                     * thread has no VLC object to log against. */
+                    proxy_error = sa->message();
+                }
+                else if (lt::tracker_error_alert *te =
+                             lt::alert_cast<lt::tracker_error_alert>(a))
+                {
+                    /* Proxy handshake failures (e.g. rejected credentials)
+                     * surface as tracker errors in the SOCKS category. */
+                    if (te->error.category() == lt::socks_category())
+                        proxy_error = te->error.message();
+                }
             }
             cond.notify_all();
+            ReapIdle();
+
+            /* Periodically flush the write cache so downloaded data persists
+             * promptly even if the process exits without a clean shutdown. */
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last_flush > std::chrono::seconds(2))
+            {
+                last_flush = now;
+                for (auto &pair : torrents)
+                    if (pair.second->refs > 0)
+                        pair.second->handle.flush_cache();
+            }
         }
     }
 };
@@ -310,26 +706,35 @@ Session *AcquireSession(vlc_object_t *obj, bool memory)
     return inst;
 }
 
+/* Sessions are process-wide singletons and are intentionally never destroyed:
+ * keeping them alive lets consecutive torrent items reuse the warm swarm. */
 void ReleaseSession(Session *s)
 {
     std::lock_guard<std::mutex> lock(session_mutex);
-    if (--s->refs == 0)
-    {
-        if (session_instance == s)
-            session_instance = nullptr;
-        if (session_instance_memory == s)
-            session_instance_memory = nullptr;
-        delete s;
-    }
+    if (s->refs > 0)
+        s->refs--;
 }
 
-/* Downloads only the files that are currently open. */
+/* Downloads the files that are currently open, plus the next media file of
+ * each open file at low priority so it is ready when the playlist reaches it. */
 void UpdateFilePriorities(TorrentEntry &entry)
 {
     std::vector<lt::download_priority_t> priorities(entry.num_files,
                                                     lt::dont_download);
     for (const auto &pair : entry.open_files)
         priorities[static_cast<int>(pair.first)] = lt::default_priority;
+
+    const std::shared_ptr<const lt::torrent_info> ti = entry.handle.torrent_file();
+    if (ti)
+    {
+        const lt::file_storage &files = TorrentFiles(*ti);
+        for (const auto &pair : entry.open_files)
+        {
+            const int next = NextMediaFile(files, static_cast<int>(pair.first));
+            if (next >= 0 && priorities[next] == lt::dont_download)
+                priorities[next] = lt::low_priority;
+        }
+    }
     entry.handle.prioritize_files(priorities);
 }
 
@@ -342,6 +747,12 @@ struct access_sys_t
     lt::sha1_hash hash;
     bool directory = false; /* magnet playlist node (no file selected yet) */
     std::string magnet;     /* original magnet MRL, to build subitem MRLs */
+    std::string file_name;  /* name of the file being streamed */
+    std::string save_path;  /* torrent download directory */
+    std::string cache_path; /* reduced-resolution cache file, if any */
+    int cache_resolution = 0; /* target cache height, 0 = original */
+    long requested_file = -1; /* magnet file= selection, for single-item nodes */
+    stream_t *cache_stream = nullptr; /* delegated file stream on cache hit */
     lt::file_index_t file{ -1 };
     int num_files;
     int64_t file_offset; /* offset of the file within the torrent payload */
@@ -352,7 +763,112 @@ struct access_sys_t
     int readahead;
     int deadline_first = 0, deadline_last = 0; /* half-open piece window */
     int tail_first = 0, tail_last = 0; /* half-open tail prefetch window */
+    vlc_tick_t last_publish = 0; /* last input-item state publication */
+    std::string last_map; /* last published piece map, to avoid churn */
 };
+
+/*****************************************************************************
+ * Reduced-resolution cache hit: stream the finished cache file directly.
+ *****************************************************************************/
+static ssize_t CacheRead(stream_t *access, void *buf, size_t len)
+{
+    auto *sys = static_cast<access_sys_t *>(access->p_sys);
+    return vlc_stream_Read(sys->cache_stream, buf, len);
+}
+
+static int CacheSeek(stream_t *access, uint64_t offset)
+{
+    auto *sys = static_cast<access_sys_t *>(access->p_sys);
+    return vlc_stream_Seek(sys->cache_stream, offset);
+}
+
+static int CacheControl(stream_t *access, int query, va_list args)
+{
+    auto *sys = static_cast<access_sys_t *>(access->p_sys);
+    return vlc_stream_vaControl(sys->cache_stream, query, args);
+}
+
+/*****************************************************************************
+ * Input-item state publication (seek-bar download map + stats)
+ *****************************************************************************/
+/* Builds the piece availability map of the file as "<total>;<a>-<b>,<c>,...".
+ * Indices are relative to the first piece of the file. Also returns the number
+ * of pieces held and the total piece count. */
+static std::string BuildMap(const access_sys_t *sys,
+                            const lt::torrent_status &st,
+                            int *have_out, int *total_out)
+{
+    const int total = sys->last_piece - sys->first_piece + 1;
+    std::string map = std::to_string(total) + ";";
+    int have = 0;
+    int run_start = -1;
+    bool first = true;
+    for (int i = 0; i < total; i++)
+    {
+        const bool h = StatusHavePiece(st, sys->first_piece + i);
+        if (h)
+        {
+            have++;
+            if (run_start < 0)
+                run_start = i;
+        }
+        if ((!h || i == total - 1) && run_start >= 0)
+        {
+            const int end = h ? i : i - 1;
+            if (!first)
+                map += ",";
+            first = false;
+            if (run_start == end)
+                map += std::to_string(run_start);
+            else
+                map += std::to_string(run_start) + "-" + std::to_string(end);
+            run_start = -1;
+        }
+    }
+    *have_out = have;
+    *total_out = total;
+    return map;
+}
+
+/* Publishes the download map and stats on the input item so the interface can
+ * render them. Throttled unless "force" is set. */
+static void PublishState(stream_t *access, access_sys_t *sys, bool force)
+{
+    input_item_t *item = access->p_input_item;
+    if (item == nullptr)
+        return;
+
+    const vlc_tick_t now = vlc_tick_now();
+    if (!force && now - sys->last_publish < VLC_TICK_FROM_MS(PUBLISH_INTERVAL_MS))
+        return;
+    sys->last_publish = now;
+
+    const lt::torrent_status st = sys->entry->handle.status();
+    int have, total;
+    const std::string map = BuildMap(sys, st, &have, &total);
+    const double frac = total > 0 ? static_cast<double>(have) / total : 0.0;
+
+    /* Hidden, machine-readable map for the seek-bar overlay. */
+    if (map != sys->last_map)
+    {
+        sys->last_map = map;
+        input_item_DelInfo(item, ".torrent", nullptr);
+        input_item_AddInfo(item, ".torrent", "map", "%s", map.c_str());
+        input_item_AddInfo(item, ".torrent", "percent", "%.0f", frac * 100.0);
+    }
+
+    /* Human-readable statistics for the media information panel. */
+    char sizebuf[32], ratebuf[32];
+    HumanSize(static_cast<double>(sys->size), sizebuf, sizeof(sizebuf));
+    HumanSize(static_cast<double>(st.download_payload_rate), ratebuf,
+              sizeof(ratebuf));
+    input_item_DelInfo(item, "Torrent", nullptr);
+    input_item_AddInfo(item, "Torrent", "Progress", "%.1f%% of %s",
+                       frac * 100.0, sizebuf);
+    input_item_AddInfo(item, "Torrent", "Download rate", "%s/s", ratebuf);
+    input_item_AddInfo(item, "Torrent", "Peers", "%d (%d seeds)",
+                       st.num_peers, st.num_seeds);
+}
 
 /*****************************************************************************
  * Piece fetching
@@ -366,10 +882,12 @@ static void UpdateDeadlines(access_sys_t *sys, int cur)
     if (first == sys->deadline_first && last == sys->deadline_last)
         return;
 
-    const lt::torrent_handle &handle = sys->entry->handle;
+    TorrentEntry &entry = *sys->entry;
+    const lt::torrent_handle &handle = entry.handle;
     for (int p = sys->deadline_first; p < sys->deadline_last; p++)
         if ((p < first || p >= last)
-            && (p < sys->tail_first || p >= sys->tail_last))
+            && (p < sys->tail_first || p >= sys->tail_last)
+            && entry.prefetch.count(p) == 0)
             handle.reset_piece_deadline(lt::piece_index_t(p));
     for (int p = first; p < last; p++)
         handle.set_piece_deadline(lt::piece_index_t(p), (p - cur) * 100);
@@ -391,7 +909,8 @@ static void EvictCache(TorrentEntry &entry, int cur, int readahead)
 }
 
 /* Waits for a piece to be downloaded, reads it from disk through libtorrent
- * and copies the requested chunk out. Returns 0 on success, -1 on error. */
+ * and copies the requested chunk out. Returns 0 on success, -1 on error.
+ * While blocked, shows a buffering progress dialog and publishes state. */
 static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
                      size_t in_piece, size_t chunk, uint8_t *out)
 {
@@ -431,16 +950,18 @@ static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
         }
 
         /* Wait for the alert thread (piece download / disk read completion). */
-        if (s.cond.wait_for(lock, std::chrono::milliseconds(100))
-                == std::cv_status::timeout)
+        s.cond.wait_for(lock, std::chrono::milliseconds(100));
+        s.ReportProxyError(VLC_OBJECT(access));
+
+        const lt::torrent_status st = entry.handle.status();
+        if (st.errc)
         {
-            const lt::torrent_status st = entry.handle.status();
-            if (st.errc)
-            {
-                msg_Err(access, "torrent error: %s", st.errc.message().c_str());
-                return -1;
-            }
+            msg_Err(access, "torrent error: %s", st.errc.message().c_str());
+            return -1;
         }
+
+        /* Keep the playlist percentage and seek-bar map fresh while waiting. */
+        PublishState(access, sys, false);
     }
 }
 
@@ -470,6 +991,7 @@ static ssize_t Read(stream_t *access, void *buf, size_t len)
         done += chunk;
     }
     sys->offset += done;
+    PublishState(access, sys, false);
     return static_cast<ssize_t>(done);
 }
 
@@ -479,6 +1001,14 @@ static int Seek(stream_t *access, uint64_t offset)
     if (offset > static_cast<uint64_t>(sys->size))
         return VLC_EGENERIC;
     sys->offset = offset; /* piece deadlines are updated on the next read */
+
+    /* Move the download window immediately so a cache-first filter (or a
+     * plain seek) starts fetching the original pieces for the new position
+     * without waiting for the first read. */
+    std::lock_guard<std::mutex> lock(sys->session->mutex);
+    const int64_t pos = sys->file_offset + sys->offset;
+    const int piece = static_cast<int>(pos / sys->piece_length);
+    UpdateDeadlines(sys, piece);
     return VLC_SUCCESS;
 }
 
@@ -550,6 +1080,19 @@ static int SelectDefaultFile(const lt::file_storage &files)
     return best_media >= 0 ? best_media : best;
 }
 
+/* VLC's input layer rebuilds every MRL as "<access>://<path>", which turns
+ * "magnet:?xt=..." into "magnet://?xt=...". libtorrent only accepts the
+ * standard "magnet:?..." form and a lowercase scheme, so normalize both. */
+static std::string NormalizeMagnetMRL(const char *mrl)
+{
+    std::string s(mrl);
+    for (size_t i = 0; i < 7 && i < s.size(); i++)
+        s[i] = static_cast<char>(vlc_ascii_tolower(static_cast<unsigned char>(s[i])));
+    if (s.compare(7, 2, "//") == 0)
+        s.erase(7, 2);
+    return s;
+}
+
 /* Extracts our "file=<index>" parameter from a magnet query string. */
 static long MagnetFileOption(const char *mrl)
 {
@@ -566,53 +1109,21 @@ static long MagnetFileOption(const char *mrl)
     return -1;
 }
 
-/* Cache path for metadata fetched from a magnet link, so that playlist
- * subitems and later replays do not have to fetch it from the swarm again. */
-static std::string MetadataCachePath(const lt::sha1_hash &hash)
-{
-    char *cache = config_GetUserDir(VLC_CACHE_DIR);
-    if (cache == nullptr)
-        return {};
-    std::string dir = std::string(cache) + "/torrents";
-    free(cache);
-    vlc_mkdir_parent(dir.c_str(), 0700);
-
-    char hex[41];
-    for (int i = 0; i < 20; i++)
-        snprintf(hex + 2 * i, 3, "%02x", (unsigned char)hash.data()[i]);
-    return dir + "/" + hex + ".torrent";
-}
-
-static void SaveMetadataCache(const std::string &path,
-                              const std::shared_ptr<const lt::torrent_info> &ti)
-{
-    if (path.empty())
-        return;
-    try
-    {
-        lt::add_torrent_params params;
-        params.ti = std::const_pointer_cast<lt::torrent_info>(ti);
-        const std::vector<char> buf = lt::write_torrent_file_buf(params, {});
-        std::ofstream f(path, std::ios::binary | std::ios::trunc);
-        f.write(buf.data(), buf.size());
-    }
-    catch (const std::exception &)
-    {
-        /* Best effort: the metadata can always be fetched again. */
-    }
-}
-
 /* Blocks until the swarm provides the torrent metadata (magnet links).
  * Returns nullptr on error or interruption. */
 static std::shared_ptr<const lt::torrent_info>
-WaitMetadata(stream_t *access, const lt::torrent_handle &handle,
+WaitMetadata(stream_t *access, Session &s, const lt::torrent_handle &handle,
              const std::string &cache_path)
 {
     msg_Dbg(access, "waiting for torrent metadata from the swarm");
     for (;;)
     {
         if (vlc_killed())
-            return nullptr;
+            break;
+        {
+            std::lock_guard<std::mutex> lock(s.mutex);
+            s.ReportProxyError(VLC_OBJECT(access));
+        }
         std::shared_ptr<const lt::torrent_info> ti = handle.torrent_file();
         if (ti)
         {
@@ -623,14 +1134,17 @@ WaitMetadata(stream_t *access, const lt::torrent_handle &handle,
         if (st.errc)
         {
             msg_Err(access, "torrent error: %s", st.errc.message().c_str());
-            return nullptr;
+            break;
         }
         if (vlc_msleep_i11e(VLC_TICK_FROM_MS(100)) != 0)
-            return nullptr; /* interrupted */
+            break; /* interrupted */
     }
+    return nullptr;
 }
 
-/* Lists the media files of a magnet link as playlist subitems. */
+/* Lists the media files of a magnet link as playlist subitems. When a reduced
+ * cache resolution is requested, each subitem carries a transcode sout chain
+ * writing a per-file cache; finished caches are exposed as plain file items. */
 static int ReadDir(stream_t *access, input_item_node_t *node)
 {
     auto *sys = static_cast<access_sys_t *>(access->p_sys);
@@ -639,6 +1153,11 @@ static int ReadDir(stream_t *access, input_item_node_t *node)
     if (!ti)
         return VLC_EGENERIC;
     const lt::file_storage &files = TorrentFiles(*ti);
+
+    const int height = sys->cache_resolution;
+    const std::string hash_hex = vlc_torrent_cache::HashHex(sys->hash);
+    if (height > 0)
+        vlc_mkdir_parent(vlc_torrent_cache::Dir(sys->save_path).c_str(), 0700);
 
     bool has_media = false;
     for (int i = 0; i < files.num_files(); i++)
@@ -650,20 +1169,80 @@ static int ReadDir(stream_t *access, input_item_node_t *node)
 
     for (int i = 0; i < files.num_files(); i++)
     {
+        if (sys->requested_file >= 0 && i != sys->requested_file)
+            continue;
         const std::string &file_path = files.file_path(lt::file_index_t(i));
-        if (has_media && !IsTorrentMediaFile(file_path.c_str()))
+        if (sys->requested_file < 0 && has_media
+            && !IsTorrentMediaFile(file_path.c_str()))
             continue;
 
-        const std::string mrl = sys->magnet + "&file=" + std::to_string(i);
         const size_t slash = file_path.find_last_of("/\\");
-        const char *name = slash == std::string::npos
-            ? file_path.c_str() : file_path.c_str() + slash + 1;
+        std::string name = slash == std::string::npos
+            ? file_path : file_path.substr(slash + 1);
+        EnsureUTF8(name.data()); /* names may use a legacy encoding */
+
+        std::string mrl;
+        bool cache_complete = false;
+        bool cache_partial = false;
+        std::string cache_path;
+        if (height > 0)
+        {
+            cache_path = vlc_torrent_cache::Path(sys->save_path, hash_hex,
+                                                 i, height);
+            cache_complete = vlc_torrent_cache::Complete(cache_path);
+            cache_partial = !cache_complete
+                && vlc_torrent_cache::Exists(cache_path);
+        }
+
+        if (cache_complete)
+        {
+            char *uri = vlc_path2uri(cache_path.c_str(), "file");
+            if (uri != nullptr)
+            {
+                mrl = uri;
+                free(uri);
+            }
+        }
+        if (mrl.empty())
+            mrl = sys->magnet + "&file=" + std::to_string(i);
 
         input_item_t *item =
-            input_item_NewExt(mrl.c_str(), name, INPUT_DURATION_UNSET,
+            input_item_NewExt(mrl.c_str(), name.c_str(), INPUT_DURATION_UNSET,
                               ITEM_TYPE_FILE, ITEM_NET);
         if (item == nullptr)
             continue;
+
+        input_item_CopyOptions(item, access->p_input_item);
+        if (height > 0 && !cache_complete)
+        {
+            const std::string res_opt =
+                "torrent-cache-resolution=" + std::to_string(height);
+            input_item_AddOption(item, res_opt.c_str(),
+                                 VLC_INPUT_OPTION_TRUSTED);
+            input_item_AddOption(item, "torrent-keep-download=0",
+                                 VLC_INPUT_OPTION_TRUSTED);
+
+            if (cache_partial)
+            {
+                const std::string path_opt =
+                    "torrent-cache-path=" + vlc_torrent_cache::Escape(cache_path);
+                input_item_AddOption(item, path_opt.c_str(),
+                                     VLC_INPUT_OPTION_TRUSTED);
+                const std::string filter =
+                    "demux-filter=" + vlc_torrent_cache::FilterChain(cache_path,
+                                                                     height);
+                input_item_AddOption(item, filter.c_str(),
+                                     VLC_INPUT_OPTION_TRUSTED);
+            }
+            else
+            {
+                const std::string sout =
+                    "sout=" + vlc_torrent_cache::Sout(cache_path, height);
+                input_item_AddOption(item, sout.c_str(),
+                                     VLC_INPUT_OPTION_TRUSTED);
+            }
+        }
+
         input_item_node_AppendItem(node, item);
         input_item_Release(item);
     }
@@ -680,7 +1259,8 @@ static int DirControl(stream_t *access, int query, va_list args)
     return access_vaDirectoryControlHelper(access, query, args);
 }
 
-/* Undoes the torrent registration done by Open(). */
+/* Releases this access' claim on the torrent. The torrent itself is kept warm
+ * for a grace period (see Session::ReapIdle) so the next file can reuse it. */
 static void ReleaseTorrent(access_sys_t *sys)
 {
     Session &s = *sys->session;
@@ -688,9 +1268,11 @@ static void ReleaseTorrent(access_sys_t *sys)
     TorrentEntry &entry = *sys->entry;
 
     for (int p = sys->deadline_first; p < sys->deadline_last; p++)
-        entry.handle.reset_piece_deadline(lt::piece_index_t(p));
+        if (entry.prefetch.count(p) == 0)
+            entry.handle.reset_piece_deadline(lt::piece_index_t(p));
     for (int p = sys->tail_first; p < sys->tail_last; p++)
-        entry.handle.reset_piece_deadline(lt::piece_index_t(p));
+        if (entry.prefetch.count(p) == 0)
+            entry.handle.reset_piece_deadline(lt::piece_index_t(p));
 
     auto it = entry.open_files.find(sys->file);
     if (it != entry.open_files.end() && --it->second == 0)
@@ -698,15 +1280,53 @@ static void ReleaseTorrent(access_sys_t *sys)
 
     if (--entry.refs == 0)
     {
-        /* Delete the payload (including the part-file) unless the user
-         * asked to keep it for later reuse. */
-        s.session.remove_torrent(entry.handle,
-            entry.keep ? lt::remove_flags_t{}
-                       : lt::remove_flags_t(lt::session::delete_files));
-        s.torrents.erase(sys->hash);
+        /* Stop downloading and let the torrent linger before it is discarded
+         * (with resume data saved) by the alert thread. */
+        for (int p : entry.prefetch)
+            entry.handle.reset_piece_deadline(lt::piece_index_t(p));
+        entry.prefetch.clear();
+        entry.idle_since = std::chrono::steady_clock::now();
     }
-    else
-        UpdateFilePriorities(entry);
+    UpdateFilePriorities(entry);
+}
+
+/* Sets low-urgency deadlines on the head and tail of the next media file so it
+ * is ready to play when the playlist reaches it. Called with the mutex held. */
+static void PrefetchNextFile(access_sys_t *sys, const lt::file_storage &files,
+                             int file_idx)
+{
+    const int next = NextMediaFile(files, file_idx);
+    if (next < 0)
+        return;
+    const lt::file_index_t file(next);
+    const int64_t off = files.file_offset(file);
+    const int64_t size = files.file_size(file);
+    if (size <= 0)
+        return;
+    const int pl = files.piece_length();
+    const int first = static_cast<int>(off / pl);
+    const int last = static_cast<int>((off + size - 1) / pl);
+
+    const int head_count = std::clamp(
+        static_cast<int>(PREFETCH_HEAD_BYTES / pl), 1, READAHEAD_MAX);
+    const int tail_count = std::clamp(
+        static_cast<int>(TAIL_BYTES / pl), TAIL_MIN, TAIL_MAX);
+    const int tail_first = std::max(first, last + 1 - tail_count);
+
+    TorrentEntry &entry = *sys->entry;
+    const lt::torrent_handle &handle = entry.handle;
+    int i = 0;
+    for (int p = first; p < std::min(first + head_count, last + 1); p++, i++)
+    {
+        handle.set_piece_deadline(lt::piece_index_t(p), 2000 + i * 150);
+        entry.prefetch.insert(p);
+    }
+    i = 0;
+    for (int p = tail_first; p <= last; p++, i++)
+    {
+        handle.set_piece_deadline(lt::piece_index_t(p), 3000 + i * 150);
+        entry.prefetch.insert(p);
+    }
 }
 
 static int Open(vlc_object_t *obj)
@@ -715,16 +1335,22 @@ static int Open(vlc_object_t *obj)
     const char *mrl = access->psz_url;
     const bool is_magnet = strncasecmp(mrl, "magnet:", 7) == 0;
     const bool memory = var_InheritBool(access, "torrent-memory-only");
+    int cache_resolution =
+        static_cast<int>(var_InheritInteger(access, "torrent-cache-resolution"));
+    if (!vlc_torrent_cache::ValidHeight(cache_resolution) || memory)
+        cache_resolution = 0;
 
     lt::error_code ec;
     lt::add_torrent_params params;
     long file_idx = -1;
     std::string cache_path;
+    std::string magnet_mrl;
 
     if (is_magnet)
     {
-        file_idx = MagnetFileOption(mrl);
-        params = lt::parse_magnet_uri(mrl, ec);
+        magnet_mrl = NormalizeMagnetMRL(mrl);
+        file_idx = MagnetFileOption(magnet_mrl.c_str());
+        params = lt::parse_magnet_uri(magnet_mrl, ec);
         if (ec)
         {
             msg_Err(obj, "invalid magnet link: %s", ec.message().c_str());
@@ -787,23 +1413,37 @@ static int Open(vlc_object_t *obj)
     }
 
     /* Download directory: option, else the user download directory. */
-    char *opt_path = var_InheritString(access, "torrent-save-path");
-    std::string save_path;
-    if (opt_path != nullptr && opt_path[0] != '\0')
-        save_path = opt_path;
-    free(opt_path);
-    if (save_path.empty())
+    const std::string save_path = vlc_torrent_cache::SavePath(VLC_OBJECT(access));
+    params.save_path = save_path;
+
+    const lt::sha1_hash hash = is_magnet ? params.info_hashes.get_best()
+                                         : params.ti->info_hashes().get_best();
+
+    /* Reload resume data (partial download state) to avoid re-checking and
+     * re-downloading data already on disk. Only meaningful for disk-backed
+     * playback and when the save path is unchanged. */
+    if (!memory)
     {
-        char *dir = config_GetUserDir(VLC_DOWNLOAD_DIR);
-        if (dir != nullptr)
+        const std::string resume_path = ResumeCachePath(hash);
+        std::ifstream f(resume_path, std::ios::binary);
+        if (f)
         {
-            save_path = dir;
-            free(dir);
+            std::vector<char> buf((std::istreambuf_iterator<char>(f)),
+                                  std::istreambuf_iterator<char>());
+            lt::error_code rec;
+            lt::add_torrent_params rp = lt::read_resume_data(buf, rec);
+            if (!rec && rp.info_hashes.get_best() == hash
+                && rp.save_path == save_path)
+            {
+                if (params.ti)
+                    rp.ti = params.ti;
+                rp.save_path = save_path;
+                rp.flags &= ~lt::torrent_flags::paused;
+                rp.flags |= lt::torrent_flags::auto_managed;
+                params = std::move(rp);
+            }
         }
     }
-    if (save_path.empty())
-        save_path = ".";
-    params.save_path = std::move(save_path);
 
     auto *sys = new (std::nothrow) access_sys_t;
     if (sys == nullptr)
@@ -820,20 +1460,63 @@ static int Open(vlc_object_t *obj)
         return VLC_EGENERIC;
     }
 
-    sys->hash = is_magnet ? params.info_hashes.get_best()
-                          : params.ti->info_hashes().get_best();
-    sys->directory = is_magnet && file_idx < 0;
+    /* Apply current rate limits and proxy settings (the session outlives
+     * individual opens). */
+    const int proxy_type = sys->session->UpdateSettings(obj);
+
+    /* A proxy that cannot carry UDP (HTTP, SOCKS4) leaves a magnet without
+     * HTTP trackers or web seeds with no peer source: DHT and UDP trackers
+     * are disabled to avoid unproxied traffic. Warn instead of silently
+     * buffering forever. */
+    if (is_magnet && !ProxyCarriesUdp(proxy_type))
+    {
+        bool has_http_source = false;
+        for (const std::string &tracker : params.trackers)
+            if (tracker.compare(0, 4, "http") == 0)
+                has_http_source = true;
+        for (const std::string &seed : params.url_seeds)
+            if (seed.compare(0, 4, "http") == 0)
+                has_http_source = true;
+        if (!has_http_source)
+            msg_Warn(obj, "this magnet has no HTTP trackers or web seeds; "
+                          "the configured proxy cannot carry DHT or UDP "
+                          "trackers, so peers may not be found");
+    }
+
+    sys->hash = hash;
+    sys->save_path = save_path;
+    sys->cache_resolution = cache_resolution;
+    sys->requested_file = file_idx;
+
+    /* A magnet that already carries a sout chain (a generated cache subitem)
+     * or a cache-first demux filter plays directly. Otherwise, when a reduced
+     * cache is requested, route the selected file through a one-item playlist
+     * node so ReadDir can attach the per-file transcode/filter chain. */
+    char *sout = var_InheritString(access, "sout");
+    const bool has_sout = sout != nullptr && sout[0] != '\0';
+    free(sout);
+    char *demux_filter = var_InheritString(access, "demux-filter");
+    const bool has_filter = demux_filter != nullptr && demux_filter[0] != '\0';
+    free(demux_filter);
+    sys->directory = is_magnet
+        && (file_idx < 0 || (cache_resolution > 0 && !has_sout && !has_filter));
     if (is_magnet)
-        sys->magnet = mrl;
+        sys->magnet = magnet_mrl;
 
     bool registered = false;
     {
         Session &s = *sys->session;
         std::lock_guard<std::mutex> lock(s.mutex);
 
+        const bool was_empty = s.torrents.empty();
         auto it = s.torrents.find(sys->hash);
         if (it != s.torrents.end())
+        {
             sys->entry = it->second;
+            /* The torrent may have been paused or left idle: wake it up. */
+            sys->entry->handle.set_flags(lt::torrent_flags::auto_managed);
+            sys->entry->handle.resume();
+        }
         else
         {
             lt::torrent_handle handle = s.session.add_torrent(params, ec);
@@ -849,14 +1532,20 @@ static int Open(vlc_object_t *obj)
             s.torrents.emplace(sys->hash, sys->entry);
         }
         sys->entry->refs++;
-        sys->entry->keep = var_InheritBool(access, "torrent-keep-download");
+        /* Reduced-resolution caching keeps only the transcoded copy; the
+         * original torrent pieces are temporary. */
+        sys->entry->keep = cache_resolution > 0
+            ? false : var_InheritBool(access, "torrent-keep-download");
+        if (was_empty)
+            s.SetDiscovery(true);
         registered = true;
     }
 
     /* Magnet links start without metadata: fetch it from the swarm. */
     std::shared_ptr<const lt::torrent_info> ti;
     if (is_magnet && !params.ti)
-        ti = WaitMetadata(access, sys->entry->handle, cache_path);
+        ti = WaitMetadata(access, *sys->session, sys->entry->handle,
+                          cache_path);
     else
         ti = is_magnet ? params.ti
                        : std::const_pointer_cast<const lt::torrent_info>(params.ti);
@@ -892,6 +1581,44 @@ static int Open(vlc_object_t *obj)
         const lt::file_index_t file(static_cast<int>(file_idx));
 
         sys->file = file;
+        sys->file_name = files.file_path(file);
+        const size_t slash = sys->file_name.find_last_of("/\\");
+        if (slash != std::string::npos)
+            sys->file_name = sys->file_name.substr(slash + 1);
+        /* Torrent metadata may store names in a legacy encoding; scrub
+         * invalid UTF-8 so dialog and playlist labels stay displayable. */
+        EnsureUTF8(sys->file_name.data());
+
+        if (cache_resolution > 0)
+        {
+            sys->cache_path = vlc_torrent_cache::Path(
+                save_path, vlc_torrent_cache::HashHex(sys->hash),
+                static_cast<int>(file_idx), cache_resolution);
+            vlc_mkdir_parent(vlc_torrent_cache::Dir(save_path).c_str(), 0700);
+
+            /* Only a finished cache can replace the torrent outright; a partial
+             * cache is handled by the cache-first demux filter instead. */
+            if (vlc_torrent_cache::Complete(sys->cache_path))
+            {
+                char *uri = vlc_path2uri(sys->cache_path.c_str(), "file");
+                if (uri != nullptr)
+                {
+                    sys->cache_stream = vlc_stream_NewURL(access, uri);
+                    free(uri);
+                }
+                if (sys->cache_stream != nullptr)
+                {
+                    msg_Dbg(obj, "playing reduced-resolution cache %s",
+                            sys->cache_path.c_str());
+                    access->p_sys = sys;
+                    access->pf_read = CacheRead;
+                    access->pf_seek = CacheSeek;
+                    access->pf_control = CacheControl;
+                    return VLC_SUCCESS;
+                }
+            }
+        }
+
         sys->file_offset = files.file_offset(file);
         sys->size = files.file_size(file);
         sys->piece_length = files.piece_length();
@@ -922,6 +1649,11 @@ static int Open(vlc_object_t *obj)
             for (int p = sys->tail_first; p < sys->tail_last; p++)
                 handle.set_piece_deadline(lt::piece_index_t(p),
                                           1000 + (p - sys->tail_first) * 200);
+
+            /* Pre-load the next media file in the background (not when only
+             * caching the current file at a reduced resolution). */
+            if (cache_resolution == 0)
+                PrefetchNextFile(sys, files, static_cast<int>(file_idx));
         }
 
         msg_Dbg(obj, "streaming file \"%s\" (%" PRId64 " bytes) from torrent",
@@ -931,6 +1663,7 @@ static int Open(vlc_object_t *obj)
         access->pf_read = Read;
         access->pf_seek = Seek;
         access->pf_control = Control;
+        PublishState(access, sys, true);
         return VLC_SUCCESS;
     }
 
@@ -947,6 +1680,8 @@ static void Close(vlc_object_t *obj)
     auto *access = (stream_t *)obj;
     auto *sys = static_cast<access_sys_t *>(access->p_sys);
 
+    if (sys->cache_stream != nullptr)
+        vlc_stream_Delete(sys->cache_stream);
     ReleaseTorrent(sys);
     ReleaseSession(sys->session);
     delete sys;

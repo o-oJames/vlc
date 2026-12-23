@@ -201,6 +201,7 @@ modules/access/srt.c
 modules/access/srt_common.c
 modules/access/tcp.c
 modules/access/timecode.c
+modules/access/torrent.cpp
 modules/access/udp.c
 modules/access/unc.c
 modules/access/v4l2/controls.c
@@ -406,6 +407,7 @@ modules/demux/playlist/podcast.c
 modules/demux/playlist/qtl.c
 modules/demux/playlist/ram.c
 modules/demux/playlist/sgimb.c
+modules/demux/playlist/torrent.cpp
 modules/demux/playlist/wpl.c
 modules/demux/playlist/xspf.c
 modules/demux/pva.c

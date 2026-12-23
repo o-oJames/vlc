@@ -582,7 +582,7 @@ libtorrent_dep = dependency('libtorrent-rasterbar', version: '>= 2.0.6',
                             required: get_option('libtorrent'))
 vlc_modules += {
     'name' : 'torrent',
-    'sources' : files('torrent.cpp', 'torrent_common.h', 'torrent_memory.hpp'),
+    'sources' : files('torrent.cpp', 'torrent_common.h', 'torrent_cache.h', 'torrent_memory.hpp'),
     'dependencies' : [libtorrent_dep, socket_libs, threads_dep],
     'plugin_dir' : 'access',
     'enabled' : libtorrent_dep.found(),

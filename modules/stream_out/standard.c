@@ -28,12 +28,16 @@
 #endif
 
 #include <vlc_common.h>
+#include <vlc_block.h>
 #include <vlc_configuration.h>
+#include <vlc_fs.h>
 #include <vlc_plugin.h>
 #include <vlc_sout.h>
 
 #include <vlc_network.h>
 #include <vlc_url.h>
+
+#include <stdio.h>
 
 /*****************************************************************************
  * Module descriptor
@@ -55,6 +59,11 @@
 #define PATH_LONGTEXT N_( \
   "Filename for stream. "\
   "Helper setting for dst, dst=bind+'/'+path. dst-parameter overrides this." )
+#define DONE_TEXT N_("Completion marker file")
+#define DONE_LONGTEXT N_( \
+    "If set, a marker file is written at this path when the output is closed "\
+    "after a clean end-of-stream. If the stream is interrupted or discontinuous, "\
+    "the destination and marker are removed instead. Used by torrent caching." )
 
 static int      Open    ( vlc_object_t * );
 static void     Close   ( sout_stream_t * );
@@ -79,6 +88,7 @@ vlc_module_begin ()
     add_string( SOUT_CFG_PREFIX "dst", "", DEST_TEXT, DEST_LONGTEXT )
     add_string( SOUT_CFG_PREFIX "bind", "", BIND_TEXT, BIND_LONGTEXT )
     add_string( SOUT_CFG_PREFIX "path", "", PATH_TEXT, PATH_LONGTEXT )
+    add_string( SOUT_CFG_PREFIX "done", "", DONE_TEXT, DONE_LONGTEXT )
     add_obsolete_bool( SOUT_CFG_PREFIX "sap" ) /* since 4.0.0 */
     add_obsolete_string( SOUT_CFG_PREFIX "name" ) /* since 4.0.0 */
     add_obsolete_string( SOUT_CFG_PREFIX "description" ) /* since 4.0.0 */
@@ -95,13 +105,19 @@ vlc_module_end ()
  *****************************************************************************/
 static const char *const ppsz_sout_options[] = {
     "access", "mux", "url", "dst",
-    "bind", "path", NULL
+    "bind", "path", "done", NULL
 };
 
 typedef struct
 {
     sout_mux_t           *p_mux;
     bool                  synchronous;
+    char                 *psz_done;
+    char                 *psz_dst;
+    bool                  b_eos;
+    bool                  b_discontinuity;
+    vlc_tick_t            i_max_pts;
+    vlc_tick_t            i_covered;
 } sout_stream_sys_t;
 
 static void *
@@ -121,12 +137,37 @@ static void Del( sout_stream_t *p_stream, void *id )
 static int Send( sout_stream_t *p_stream, void *id, block_t *p_buffer )
 {
     sout_stream_sys_t *p_sys = p_stream->p_sys;
+
+    for( block_t *p_block = p_buffer; p_block != NULL;
+         p_block = p_block->p_next )
+    {
+        if( p_block->i_flags & BLOCK_FLAG_END_OF_SEQUENCE )
+            p_sys->b_eos = true;
+        if( p_block->i_flags & BLOCK_FLAG_DISCONTINUITY )
+            p_sys->b_discontinuity = true;
+
+        vlc_tick_t i_pts = p_block->i_pts;
+        if( i_pts == VLC_TICK_INVALID )
+            i_pts = p_block->i_dts;
+        if( i_pts != VLC_TICK_INVALID && i_pts > p_sys->i_max_pts )
+            p_sys->i_max_pts = i_pts;
+    }
+
     return sout_MuxSendBuffer( p_sys->p_mux, (sout_input_t*)id, p_buffer );
 }
 
 static void Flush( sout_stream_t *p_stream, void *id )
 {
     sout_stream_sys_t *p_sys = p_stream->p_sys;
+    /* A flush means the input seeked or discontinuated: the cache would no
+     * longer be a faithful sequential copy, so do not mark it complete. */
+    if( !p_sys->b_discontinuity )
+    {
+        /* Keep the prefix written before the first seek as a reusable partial
+         * cache; anything after it may be discontinuous. */
+        p_sys->i_covered = p_sys->i_max_pts;
+        p_sys->b_discontinuity = true;
+    }
     sout_MuxFlush( p_sys->p_mux, (sout_input_t*)id );
 }
 
@@ -307,6 +348,20 @@ static int Open( vlc_object_t *p_this )
         ret = VLC_ENOMEM;
         goto end;
     }
+    p_sys->psz_done = NULL;
+    p_sys->psz_dst = NULL;
+    p_sys->b_eos = false;
+    p_sys->b_discontinuity = false;
+    p_sys->i_max_pts = VLC_TICK_INVALID;
+    p_sys->i_covered = VLC_TICK_INVALID;
+
+    char *psz_done = var_GetNonEmptyString( p_stream, SOUT_CFG_PREFIX "done" );
+    if( psz_done != NULL )
+    {
+        p_sys->psz_done = psz_done;
+        if( psz_url != NULL )
+            p_sys->psz_dst = strdup( psz_url );
+    }
 
     if( fixAccessMux( p_stream, &psz_mux, &psz_access, psz_url ) )
         goto end;
@@ -349,7 +404,14 @@ static int Open( vlc_object_t *p_this )
 
 end:
     if( ret != VLC_SUCCESS )
+    {
+        if( p_sys != NULL )
+        {
+            free( p_sys->psz_done );
+            free( p_sys->psz_dst );
+        }
         free( p_sys );
+    }
     free( psz_access );
     free( psz_mux );
     free( psz_url );
@@ -367,6 +429,52 @@ static void Close( sout_stream_t *p_stream )
 
     sout_MuxDelete( p_sys->p_mux );
     sout_AccessOutDelete( p_access );
+
+    if( p_sys->psz_done != NULL )
+    {
+        if( !p_sys->b_discontinuity )
+            p_sys->i_covered = p_sys->i_max_pts;
+
+        /* Record the reusable time prefix even when the transcode was
+         * interrupted, so a later open can play the cached part first. */
+        if( p_sys->psz_dst != NULL && p_sys->i_covered != VLC_TICK_INVALID )
+        {
+            char *psz_idx = NULL;
+            if( asprintf( &psz_idx, "%s.idx", p_sys->psz_dst ) >= 0 )
+            {
+                FILE *p_idx = vlc_fopen( psz_idx, "w" );
+                if( p_idx != NULL )
+                {
+                    fprintf( p_idx, "%" PRId64 "\n%d\n",
+                             (int64_t)p_sys->i_covered,
+                             p_sys->b_eos && !p_sys->b_discontinuity ? 1 : 0 );
+                    fclose( p_idx );
+                }
+                free( psz_idx );
+            }
+        }
+
+        if( p_sys->b_eos && !p_sys->b_discontinuity )
+        {
+            FILE *p_marker = vlc_fopen( p_sys->psz_done, "w" );
+            if( p_marker != NULL )
+            {
+                fputs( "1\n", p_marker );
+                fclose( p_marker );
+            }
+            else
+                msg_Warn( p_stream, "cannot write completion marker %s",
+                          p_sys->psz_done );
+        }
+        else
+        {
+            /* Incomplete: keep the partial file and its index for reuse, but
+             * remove any stale completion marker. */
+            vlc_unlink( p_sys->psz_done );
+        }
+        free( p_sys->psz_done );
+        free( p_sys->psz_dst );
+    }
 
     free( p_sys );
 }
