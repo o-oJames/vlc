@@ -399,6 +399,16 @@ vlc_modules += {
     'plugin_dir' : 'demux',
 }
 
+# BitTorrent playlist import (libtorrent_dep comes from modules/access)
+if libtorrent_dep.found()
+    vlc_modules += {
+        'name' : 'torrent_playlist',
+        'sources' : files('playlist/torrent.cpp', '../access/torrent_common.h'),
+        'dependencies' : [libtorrent_dep, threads_dep],
+        'plugin_dir' : 'demux',
+    }
+endif
+
 # TS demux
 aribb24_dep = dependency('aribb24', version: '>= 1.0.1', required: get_option('aribb24'))
 libdvbpsi_dep = dependency('libdvbpsi', version: '>= 1.2.0', required: get_option('libdvbpsi'))

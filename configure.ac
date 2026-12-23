@@ -2464,6 +2464,11 @@ dnl
 PKG_ENABLE_MODULES_VLC([NFS], [nfs], [libnfs >= 1.10.0], (support nfs protocol via libnfs), [auto])
 
 dnl
+dnl BitTorrent access and playlist support
+dnl
+PKG_ENABLE_MODULES_VLC([LIBTORRENT], [torrent torrent_playlist], [libtorrent-rasterbar >= 2.0.6], (BitTorrent input and playlist import via libtorrent-rasterbar), [auto])
+
+dnl
 dnl smb2 access support
 dnl
 PKG_ENABLE_MODULES_VLC([SMB2], [smb2], [libsmb2 >= 3.0.0], (support smb2 protocol via libsmb2), [auto])

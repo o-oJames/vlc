@@ -831,6 +831,11 @@ option('nfs',
     value: 'auto',
     description: 'support nfs protocol via libnfs')
 
+option('libtorrent',
+    type: 'feature',
+    value: 'auto',
+    description: 'BitTorrent input and playlist import via libtorrent-rasterbar')
+
 option('asdcplib',
     type: 'feature',
     value: 'auto',

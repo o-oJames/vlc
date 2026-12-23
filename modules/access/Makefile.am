@@ -462,6 +462,13 @@ libnfs_plugin_la_LDFLAGS = $(AM_LDFLAGS) $(access_RPATH)
 access_PLUGINS += $(LTLIBnfs)
 EXTRA_LTLIBRARIES += libnfs_plugin.la
 
+libtorrent_plugin_la_SOURCES = access/torrent.cpp access/torrent_common.h
+libtorrent_plugin_la_CPPFLAGS = $(AM_CPPFLAGS) $(LIBTORRENT_CFLAGS)
+libtorrent_plugin_la_LIBADD = $(LIBTORRENT_LIBS) $(SOCKET_LIBS)
+libtorrent_plugin_la_LDFLAGS = $(AM_LDFLAGS) $(access_RPATH)
+access_PLUGINS += $(LTLIBtorrent)
+EXTRA_LTLIBRARIES += libtorrent_plugin.la
+
 libavio_plugin_la_SOURCES = access/avio.c access/avio.h
 libavio_plugin_la_CFLAGS = $(AM_CFLAGS) $(AVFORMAT_CFLAGS) $(AVUTIL_CFLAGS)
 libavio_plugin_la_LDFLAGS = $(AM_LDFLAGS) $(SYMBOLIC_LDFLAGS)
