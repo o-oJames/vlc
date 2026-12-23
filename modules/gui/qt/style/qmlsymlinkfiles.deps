@@ -1,0 +1,5 @@
+CLEANFILES += qmlimportdir/VLC/Style/qmldir qmlimportdir/VLC/Style/plugins.qmltypes
+CLEANFILES += style/AcrylicController.qml
+CLEANFILES += qmlimportdir/VLC/Style/AcrylicController.qml
+CLEANFILES += style/VLCStyle.qml
+CLEANFILES += qmlimportdir/VLC/Style/VLCStyle.qml

@@ -273,7 +273,7 @@ demux_PLUGINS += libplaylist_plugin.la
 libtorrent_playlist_plugin_la_SOURCES = demux/playlist/torrent.cpp access/torrent_common.h
 libtorrent_playlist_plugin_la_CPPFLAGS = $(AM_CPPFLAGS) $(LIBTORRENT_CFLAGS)
 libtorrent_playlist_plugin_la_LIBADD = $(LIBTORRENT_LIBS)
-libtorrent_playlist_plugin_la_LDFLAGS = $(AM_LDFLAGS)
+libtorrent_playlist_plugin_la_LDFLAGS = $(AM_LDFLAGS) $(demux_RPATH)
 demux_PLUGINS += $(LTLIBtorrent_playlist)
 EXTRA_LTLIBRARIES += libtorrent_playlist_plugin.la
 

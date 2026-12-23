@@ -1,0 +1,10 @@
+maininterface/qmldir.qrc: maininterface/qmldir
+maininterface/res.qrc maininterface/qmldir: maininterface/qml_modules.stamp maininterface/plugins.qmltypes
+maininterface/metatypes.moc.json: maininterface/metatypes.stamp
+maininterface/plugins.qmltypes: maininterface/qmltypes.stamp
+maininterface/qmlcachegen.rsp: $(builddir)/maininterface/res.qrc
+maininterface/qmlcache_loader.cpp: maininterface/qmlcachegen.rsp
+maininterface/qmlassets.cpp: $(builddir)/maininterface/qmldir.qrc $(builddir)/maininterface/res.qrc
+maininterface/qmlassets.cpp: $(libqml_module_maininterface_a_QML) $(libqml_module_maininterface_a_Singleton_QML)
+$(libqml_module_maininterface_a_QML:.qml=.cpp) $(libqml_module_maininterface_a_Singleton_QML:.qml=.cpp): $(builddir)/maininterface/res.qrc
+$(libqml_module_maininterface_a_QML:.qml=.cpp) $(libqml_module_maininterface_a_Singleton_QML:.qml=.cpp): $(builddir)/dialogs/qmldir $(builddir)/maininterface/qmldir $(builddir)/medialibrary/qmldir $(builddir)/menus/qmldir $(builddir)/network/qmldir $(builddir)/player/qmldir $(builddir)/playercontrols/qmldir $(builddir)/playlist/qmldir $(builddir)/style/qmldir $(builddir)/util/qmldir $(builddir)/widgets/qmldir

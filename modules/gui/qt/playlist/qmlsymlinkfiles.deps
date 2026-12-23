@@ -1,0 +1,7 @@
+CLEANFILES += qmlimportdir/VLC/Playlist/qmldir qmlimportdir/VLC/Playlist/plugins.qmltypes
+CLEANFILES += playlist/PlaylistDelegate.qml
+CLEANFILES += qmlimportdir/VLC/Playlist/PlaylistDelegate.qml
+CLEANFILES += playlist/PlaylistPane.qml
+CLEANFILES += qmlimportdir/VLC/Playlist/PlaylistPane.qml
+CLEANFILES += playlist/PlaylistDetachedWindow.qml
+CLEANFILES += qmlimportdir/VLC/Playlist/PlaylistDetachedWindow.qml

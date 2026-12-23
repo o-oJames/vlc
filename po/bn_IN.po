@@ -573,53 +573,53 @@ msgid ""
 "charset=utf-8\" /></head><body><h2>Welcome to VLC media player Help</"
 "h2><h3>Documentation</h3><p>You can find VLC documentation on VideoLAN's <a "
 "href=\"http://wiki.videolan.org\">wiki</a> website.</p><p>If you are a "
-"newcomer to VLC media player, please read the<br><a href=\"http://wiki."
-"videolan.org/Documentation:VLC_for_dummies\"><em>Introduction to VLC media "
-"player</em></a>.</p><p>You will find some information on how to use the "
-"player in the <br>\"<a href=\"http://wiki.videolan.org/Documentation:"
-"Play_HowTo\"><em>How to play files with VLC media player</em></a>\" document."
-"</p><p>For all the saving, converting, transcoding, encoding, muxing and "
-"streaming tasks, you should find useful information in the <a href=\"http://"
-"wiki.videolan.org/Documentation:Streaming_HowTo\">Streaming Documentation</"
-"a>.</p><p>If you are unsure about terminology, please consult the <a href="
-"\"http://wiki.videolan.org/Knowledge_Base\">knowledge base</a>.</p><p>To "
-"understand the main keyboard shortcuts, read the <a href=\"http://wiki."
-"videolan.org/Hotkeys\">shortcuts</a> page.</p><h3>Help</h3><p>Before asking "
-"any question, please refer yourself to the <a href=\"http://www.videolan.org/"
-"support/faq.html\">FAQ</a>.</p><p>You might then get (and give) help on the "
-"<a href=\"http://forum.videolan.org\">Forums</a>, the <a href=\"http://www."
-"videolan.org/vlc/lists.html\">mailing-lists</a> or our IRC channel "
-"(<em>#videolan</em> on irc.freenode.net).</p><h3>Contribute to the project</"
-"h3><p>You can help the VideoLAN project giving some of your time to help the "
-"community, to design skins, to translate the documentation, to test and to "
-"code. You can also give funds and material to help us. And of course, you "
-"can <b>promote</b> VLC media player.</p></body></html>"
+"newcomer to VLC media player, please read the<br><a href=\"http://"
+"wiki.videolan.org/Documentation:VLC_for_dummies\"><em>Introduction to VLC "
+"media player</em></a>.</p><p>You will find some information on how to use "
+"the player in the <br>\"<a href=\"http://wiki.videolan.org/"
+"Documentation:Play_HowTo\"><em>How to play files with VLC media player</em></"
+"a>\" document.</p><p>For all the saving, converting, transcoding, encoding, "
+"muxing and streaming tasks, you should find useful information in the <a "
+"href=\"http://wiki.videolan.org/Documentation:Streaming_HowTo\">Streaming "
+"Documentation</a>.</p><p>If you are unsure about terminology, please consult "
+"the <a href=\"http://wiki.videolan.org/Knowledge_Base\">knowledge base</a>.</"
+"p><p>To understand the main keyboard shortcuts, read the <a href=\"http://"
+"wiki.videolan.org/Hotkeys\">shortcuts</a> page.</p><h3>Help</h3><p>Before "
+"asking any question, please refer yourself to the <a href=\"http://"
+"www.videolan.org/support/faq.html\">FAQ</a>.</p><p>You might then get (and "
+"give) help on the <a href=\"http://forum.videolan.org\">Forums</a>, the <a "
+"href=\"http://www.videolan.org/vlc/lists.html\">mailing-lists</a> or our IRC "
+"channel (<em>#videolan</em> on irc.freenode.net).</p><h3>Contribute to the "
+"project</h3><p>You can help the VideoLAN project giving some of your time to "
+"help the community, to design skins, to translate the documentation, to test "
+"and to code. You can also give funds and material to help us. And of course, "
+"you can <b>promote</b> VLC media player.</p></body></html>"
 msgstr ""
 "<html><head><meta http-equiv=\"Content-Type\" content=\"text/html; "
 "charset=utf-8\" /></head><body><h2>Welcome to VLC media player Help</"
 "h2><h3>Documentation</h3><p>You can find VLC documentation on VideoLAN's <a "
 "href=\"http://wiki.videolan.org\">wiki</a> website.</p><p>If you are a "
-"newcomer to VLC media player, please read the<br><a href=\"http://wiki."
-"videolan.org/Documentation:VLC_for_dummies\"><em>Introduction to VLC media "
-"player</em></a>.</p><p>You will find some information on how to use the "
-"player in the <br>\"<a href=\"http://wiki.videolan.org/Documentation:"
-"Play_HowTo\"><em>How to play files with VLC media player</em></a>\" document."
-"</p><p>For all the saving, converting, transcoding, encoding, muxing and "
-"streaming tasks, you should find useful information in the <a href=\"http://"
-"wiki.videolan.org/Documentation:Streaming_HowTo\">Streaming Documentation</"
-"a>.</p><p>If you are unsure about terminology, please consult the <a href="
-"\"http://wiki.videolan.org/Knowledge_Base\">knowledge base</a>.</p><p>To "
-"understand the main keyboard shortcuts, read the <a href=\"http://wiki."
-"videolan.org/Hotkeys\">shortcuts</a> page.</p><h3>Help</h3><p>Before asking "
-"any question, please refer yourself to the <a href=\"http://www.videolan.org/"
-"support/faq.html\">FAQ</a>.</p><p>You might then get (and give) help on the "
-"<a href=\"http://forum.videolan.org\">Forums</a>, the <a href=\"http://www."
-"videolan.org/vlc/lists.html\">mailing-lists</a> or our IRC channel "
-"(<em>#videolan</em> on irc.freenode.net).</p><h3>Contribute to the project</"
-"h3><p>You can help the VideoLAN project giving some of your time to help the "
-"community, to design skins, to translate the documentation, to test and to "
-"code. You can also give funds and material to help us. And of course, you "
-"can <b>promote</b> VLC media player.</p></body></html>"
+"newcomer to VLC media player, please read the<br><a href=\"http://"
+"wiki.videolan.org/Documentation:VLC_for_dummies\"><em>Introduction to VLC "
+"media player</em></a>.</p><p>You will find some information on how to use "
+"the player in the <br>\"<a href=\"http://wiki.videolan.org/"
+"Documentation:Play_HowTo\"><em>How to play files with VLC media player</em></"
+"a>\" document.</p><p>For all the saving, converting, transcoding, encoding, "
+"muxing and streaming tasks, you should find useful information in the <a "
+"href=\"http://wiki.videolan.org/Documentation:Streaming_HowTo\">Streaming "
+"Documentation</a>.</p><p>If you are unsure about terminology, please consult "
+"the <a href=\"http://wiki.videolan.org/Knowledge_Base\">knowledge base</a>.</"
+"p><p>To understand the main keyboard shortcuts, read the <a href=\"http://"
+"wiki.videolan.org/Hotkeys\">shortcuts</a> page.</p><h3>Help</h3><p>Before "
+"asking any question, please refer yourself to the <a href=\"http://"
+"www.videolan.org/support/faq.html\">FAQ</a>.</p><p>You might then get (and "
+"give) help on the <a href=\"http://forum.videolan.org\">Forums</a>, the <a "
+"href=\"http://www.videolan.org/vlc/lists.html\">mailing-lists</a> or our IRC "
+"channel (<em>#videolan</em> on irc.freenode.net).</p><h3>Contribute to the "
+"project</h3><p>You can help the VideoLAN project giving some of your time to "
+"help the community, to design skins, to translate the documentation, to test "
+"and to code. You can also give funds and material to help us. And of course, "
+"you can <b>promote</b> VLC media player.</p></body></html>"
 
 #: src/audio_output/filters.c:267
 msgid "Audio filtering failed"
@@ -1552,8 +1552,8 @@ msgstr "অতিরিক্ত ইন্টারফেস মডিউল"
 msgid ""
 "You can select \"additional interfaces\" for VLC. They will be launched in "
 "the background in addition to the default interface. Use a colon separated "
-"list of interface modules. (common values are \"rc\" (remote control), \"http"
-"\", \"gestures\" ...)"
+"list of interface modules. (common values are \"rc\" (remote control), "
+"\"http\", \"gestures\" ...)"
 msgstr ""
 "আপনি VLC জন্য \"অতিরিক্ত ইন্টারফেস\" নির্বাচন করতে পারেন. তারা পটভূমি করা হবে "
 "ডিফল্ট ইন্টারফেস ছাড়াও চালু. একটি ইন্টারফেস মডিউল মলাশয় পৃথক তালিকা ব্যবহার করুন. "
@@ -2220,8 +2220,8 @@ msgid ""
 "VLC can avoid creating window caption, frames, etc... around the video, "
 "giving a \"minimal\" window."
 msgstr ""
-"VLC উইন্ডো ক্যাপশন, ফ্রেম, ইত্যাদি তৈরি এড়াতে পারেন .. কাছাকাছি ভিডিও, \"সংক্ষিপ্ত"
-"\" উইন্ডো প্রদান."
+"VLC উইন্ডো ক্যাপশন, ফ্রেম, ইত্যাদি তৈরি এড়াতে পারেন .. কাছাকাছি ভিডিও, "
+"\"সংক্ষিপ্ত\" উইন্ডো প্রদান."
 
 #: src/libvlc-module.c:383
 msgid "Video splitter module"
@@ -2325,8 +2325,8 @@ msgstr "উত্স অনুপাত"
 msgid ""
 "This forces the source aspect ratio. For instance, some DVDs claim to be "
 "16:9 while they are actually 4:3. This can also be used as a hint for VLC "
-"when a movie does not have aspect ratio information. Accepted formats are x:"
-"y (4:3, 16:9, etc.) expressing the global image aspect, or a float value "
+"when a movie does not have aspect ratio information. Accepted formats are "
+"x:y (4:3, 16:9, etc.) expressing the global image aspect, or a float value "
 "(1.25, 1.3333, etc.) expressing pixel squareness."
 msgstr ""
 "এই উত্স অনুপাত চলতে বাধ্য করে. উদাহরণস্বরূপ, কয়েকটি ডিভিডি যাও 16:9 যখন তারা আসলে "
@@ -2882,15 +2882,15 @@ msgstr "বর্তমান মিডিয়া শিরোনাম অন
 
 #: src/libvlc-module.c:694
 msgid ""
-"This option allows you to set the title according to what's being played<br>"
-"$a: Artist<br>$b: Album<br>$c: Copyright<br>$t: Title<br>$g: Genre<br>$n: "
-"Track num<br>$p: Now playing<br>$A: Date<br>$D: Duration<br>$Z: \"Now playing"
-"\" (Fall back on Title - Artist)"
+"This option allows you to set the title according to what's being "
+"played<br>$a: Artist<br>$b: Album<br>$c: Copyright<br>$t: Title<br>$g: "
+"Genre<br>$n: Track num<br>$p: Now playing<br>$A: Date<br>$D: Duration<br>$Z: "
+"\"Now playing\" (Fall back on Title - Artist)"
 msgstr ""
-"This option allows you to set the title according to what's being played<br>"
-"$a: Artist<br>$b: Album<br>$c: Copyright<br>$t: Title<br>$g: Genre<br>$n: "
-"Track num<br>$p: Now playing<br>$A: Date<br>$D: Duration<br>$Z: \"Now playing"
-"\" (Fall back on Title - Artist)"
+"This option allows you to set the title according to what's being "
+"played<br>$a: Artist<br>$b: Album<br>$c: Copyright<br>$t: Title<br>$g: "
+"Genre<br>$n: Track num<br>$p: Now playing<br>$A: Date<br>$D: Duration<br>$Z: "
+"\"Now playing\" (Fall back on Title - Artist)"
 
 #: src/libvlc-module.c:699
 msgid "Disable all lua plugins"
@@ -7464,11 +7464,13 @@ msgstr "HTTP প্রক্সি"
 
 #: modules/access/http.c:61
 msgid ""
-"HTTP proxy to be used It must be of the form http://[user@]myproxy.mydomain:"
-"myport/ ; if empty, the http_proxy environment variable will be tried."
+"HTTP proxy to be used It must be of the form http://"
+"[user@]myproxy.mydomain:myport/ ; if empty, the http_proxy environment "
+"variable will be tried."
 msgstr ""
-"HTTP প্রক্সি ব্যবহার করা এটা ফর্ম হওয়া আবশ্যক জন্য http:// [user @] myproxy."
-"mydomain: myport /; যদি খালি, http_proxy এনভায়রনমেন্ট ভেরিয়েবল চেষ্টা করা হবে."
+"HTTP প্রক্সি ব্যবহার করা এটা ফর্ম হওয়া আবশ্যক জন্য http:// [user @] "
+"myproxy.mydomain: myport /; যদি খালি, http_proxy এনভায়রনমেন্ট ভেরিয়েবল চেষ্টা "
+"করা হবে."
 
 #: modules/access/http.c:65
 msgid "HTTP proxy password"
@@ -8051,8 +8053,8 @@ msgstr "কোনো ইনপুট ডিভাইস পাওয়া যা�
 #: modules/access/qtsound.m:263 modules/access/qtsound.m:294
 #, fuzzy
 msgid ""
-"Your Mac does not seem to be equipped with a suitable audio input device."
-"Please check your connectors and drivers."
+"Your Mac does not seem to be equipped with a suitable audio input "
+"device.Please check your connectors and drivers."
 msgstr ""
 "আপনার ম্যাক একটি উপযুক্ত ইনপুট ডিভাইস সংযুক্ত করা মনে হয় না. আপনার সংযোজক এবং "
 "ড্রাইভার পরীক্ষা করুন."
@@ -8483,8 +8485,8 @@ msgstr "RTSP প্রমাণীকরণ"
 #, c-format
 msgid ""
 "The computer (%s) you are trying to connect to requires authentication.\n"
-"Please provide a username (ideally a domain name using the format DOMAIN;"
-"username) and a password."
+"Please provide a username (ideally a domain name using the format "
+"DOMAIN;username) and a password."
 msgstr ""
 
 #: modules/access/srt.c:288 modules/access_output/srt.c:311
@@ -8939,14 +8941,14 @@ msgstr "v4l2 ড্রাইভার কন্ট্রোল"
 #, fuzzy
 msgid ""
 "Set the v4l2 driver controls to the values specified using a comma separated "
-"list optionally encapsulated by curly braces (e.g.: {video_bitrate=6000000,"
-"audio_crc=0,stream_type=3} ). To list available controls, increase verbosity "
-"(-vv) or use the v4l2-ctl application."
+"list optionally encapsulated by curly braces (e.g.: "
+"{video_bitrate=6000000,audio_crc=0,stream_type=3} ). To list available "
+"controls, increase verbosity (-vv) or use the v4l2-ctl application."
 msgstr ""
 "Set the v4l2 driver controls to the values specified using a comma separated "
-"list optionally encapsulated by curly braces (e.g.: {video_bitrate=6000000,"
-"audio_crc=0,stream_type=3} ). To list available controls, increase verbosity "
-"(-vvv) or use the v4l2-ctl application."
+"list optionally encapsulated by curly braces (e.g.: "
+"{video_bitrate=6000000,audio_crc=0,stream_type=3} ). To list available "
+"controls, increase verbosity (-vvv) or use the v4l2-ctl application."
 
 #: modules/access/v4l2/v4l2.c:242 modules/codec/avcodec/avcodec.c:50
 #: modules/codec/avcodec/avcodec.c:54 modules/codec/x264.c:435
@@ -9336,9 +9338,9 @@ msgstr ""
 
 #: modules/access_output/livehttp.c:98
 msgid ""
-"File is read when segment starts and is assumed to be in format: key-uri"
-"\\nkey-file. File is read on the segment opening and values are used on that "
-"segment."
+"File is read when segment starts and is assumed to be in format: key-"
+"uri\\nkey-file. File is read on the segment opening and values are used on "
+"that segment."
 msgstr ""
 
 #: modules/access_output/livehttp.c:102
@@ -10650,6 +10652,18 @@ msgstr ""
 msgid "Windows Audio Session API output"
 msgstr ""
 
+#: modules/audio_output/waveout.c:79
+msgid "Use float32 output"
+msgstr "float32 আউটপুট ব্যবহার করা হবে"
+
+#: modules/audio_output/waveout.c:80
+msgid ""
+"The option allows you to enable or disable the high-quality float32 audio "
+"output mode (which is not well supported by some soundcards)."
+msgstr ""
+"অপশনের সাহায্যে সক্রিয় অথবা উচ্চ মানের float32 অডিও আউটপুট মোড (যা ভাল সমর্থিত "
+"কিছু soundcards দ্বারা না) নিষ্ক্রিয় করতে পারবেন."
+
 #: modules/audio_output/waveout.c:135
 msgid "Select Audio Device"
 msgstr "অডিও ডিভাইস নির্বাচন করা হবে"
@@ -10669,18 +10683,6 @@ msgstr ""
 #: modules/audio_output/waveout.c:710
 msgid "Microsoft Soundmapper"
 msgstr "মাইক্রোসফট সাউন্ডম্যাপার"
-
-#: modules/audio_output/windows_audio_common.h:122
-msgid "Use float32 output"
-msgstr "float32 আউটপুট ব্যবহার করা হবে"
-
-#: modules/audio_output/windows_audio_common.h:124
-msgid ""
-"The option allows you to enable or disable the high-quality float32 audio "
-"output mode (which is not well supported by some soundcards)."
-msgstr ""
-"অপশনের সাহায্যে সক্রিয় অথবা উচ্চ মানের float32 অডিও আউটপুট মোড (যা ভাল সমর্থিত "
-"কিছু soundcards দ্বারা না) নিষ্ক্রিয় করতে পারবেন."
 
 #: modules/codec/a52.c:70
 msgid "A/52 dynamic range compression"
@@ -10821,7 +10823,6 @@ msgstr "ডিকোড করা হচ্ছে"
 
 #: modules/codec/avcodec/avcodec.c:147 modules/codec/jpeg.c:119
 #: modules/codec/omxil/omxil.c:171 modules/codec/png.c:99
-#: modules/codec/schroedinger.c:370
 msgid "Encoding"
 msgstr "এনকোড করা হচ্ছে"
 
@@ -11342,11 +11343,11 @@ msgstr "Theora ভিডিও প্যাকেটাইজার"
 msgid "Daala video encoder"
 msgstr "CDG ভিডিও ডিকোডার"
 
-#: modules/codec/daala.c:143 modules/codec/schroedinger.c:54
+#: modules/codec/daala.c:143
 msgid "Chroma format"
 msgstr "ক্রোমা ফরম্যাট"
 
-#: modules/codec/daala.c:144 modules/codec/schroedinger.c:55
+#: modules/codec/daala.c:144
 msgid ""
 "Picking chroma format will force a conversion of the video into that format"
 msgstr "ক্রোমা ফরম্যাট নির্বাচন করলে ভিডিওটিকে ঐ ফরম্যাটে রুপান্তর করা হবে"
@@ -11410,8 +11411,8 @@ msgstr "উপছবির অবস্থান"
 #: modules/codec/dvbsub.c:91
 msgid ""
 "You can enforce the subpicture position on the video (0=center, 1=left, "
-"2=right, 4=top, 8=bottom, you can also use combinations of these values, e."
-"g. 6=top-right)."
+"2=right, 4=top, 8=bottom, you can also use combinations of these values, "
+"e.g. 6=top-right)."
 msgstr ""
 "আপনি ভিডিওতে subpicture অবস্থান enforce করতে পারেন (0 = কেন্দ্র, 1 = বামে, 2 = "
 "ডান, 4 = উপরে, 8 = নীচে হয়, তাহলে আপনি এই মান সমন্বয় ব্যবহার করতে পারেন, যেমন "
@@ -12122,10 +12123,10 @@ msgstr ""
 
 #: modules/codec/qsv.c:128
 msgid ""
-"Tolerance in percentage of the 'avbr'  (Average Variable BitRate) method. (e."
-"g. 10 with a bitrate of 800  kpbs means the encoder tries not to  go above "
-"880 kpbs and under  730 kpbs. The targeted accuracy is only reached after a "
-"certained  convergence period. See the convergence parameter"
+"Tolerance in percentage of the 'avbr'  (Average Variable BitRate) method. "
+"(e.g. 10 with a bitrate of 800  kpbs means the encoder tries not to  go "
+"above 880 kpbs and under  730 kpbs. The targeted accuracy is only reached "
+"after a certained  convergence period. See the convergence parameter"
 msgstr ""
 
 #: modules/codec/qsv.c:134
@@ -12180,383 +12181,6 @@ msgstr "Pseudo অশোধিত ভিডিও প্যাকেটাইজ
 #, fuzzy
 msgid "Raw video encoder for RTP"
 msgstr "Theora ভিডিও এনকোডার"
-
-#: modules/codec/schroedinger.c:60
-msgid "4:2:0"
-msgstr "৪:২:০"
-
-#: modules/codec/schroedinger.c:60
-msgid "4:2:2"
-msgstr "৪:২:২"
-
-#: modules/codec/schroedinger.c:60
-msgid "4:4:4"
-msgstr "৪:৪:৪"
-
-#: modules/codec/schroedinger.c:63
-msgid "Rate control method"
-msgstr "হার নিয়ন্ত্রণ পদ্ধতি"
-
-#: modules/codec/schroedinger.c:64
-msgid "Method used to encode the video sequence"
-msgstr "পদ্ধতি ভিডিও ক্রম সঙ্কেতাক্ষরে লিখা ব্যবহৃত"
-
-#: modules/codec/schroedinger.c:77
-msgid "Constant noise threshold mode"
-msgstr "কনস্ট্যান্ট গোলমাল থ্রেশহোল্ড মোড"
-
-#: modules/codec/schroedinger.c:78
-msgid "Constant bitrate mode (CBR)"
-msgstr "কনস্ট্যান্ট বিটরেট মোড (CBR)"
-
-#: modules/codec/schroedinger.c:79
-msgid "Low Delay mode"
-msgstr "নিম্ন বিলম্ব মোড"
-
-#: modules/codec/schroedinger.c:80
-msgid "Lossless mode"
-msgstr "অবচয়হীন মোড"
-
-#: modules/codec/schroedinger.c:81
-msgid "Constant lambda mode"
-msgstr "কনস্ট্যান্ট ল্যামডা মোড"
-
-#: modules/codec/schroedinger.c:82
-msgid "Constant error mode"
-msgstr "কনস্ট্যান্ট ত্রুটি মোড"
-
-#: modules/codec/schroedinger.c:83
-msgid "Constant quality mode"
-msgstr "কনস্ট্যান্ট গুণমান মোড"
-
-#: modules/codec/schroedinger.c:87
-msgid "GOP structure"
-msgstr "টেস্ট গঠন"
-
-#: modules/codec/schroedinger.c:88
-msgid "GOP structure used to encode the video sequence"
-msgstr "টেস্ট কাঠামো ভিডিও ক্রম সঙ্কেতাক্ষরে লিখা ব্যবহৃত"
-
-#: modules/codec/schroedinger.c:100
-msgid ""
-"No fixed gop structure. A picture can be intra or inter and refer to "
-"previous or future pictures."
-msgstr ""
-"কোন নির্দিষ্ট টেস্ট গঠন. একটি ছবি অথবা ভিতরে আন্ত এবং হতে পড়ুন আগের বা ভবিষ্যতে "
-"ছবি দিতে পারেন."
-
-#: modules/codec/schroedinger.c:101
-msgid "I-frame only sequence"
-msgstr "আমি-ফ্রেম শুধুমাত্র ক্রম"
-
-#: modules/codec/schroedinger.c:102 modules/codec/schroedinger.c:103
-msgid "Inter pictures refere to previous pictures only"
-msgstr "আন্তঃ আগের ছবি ছবি refere শুধুমাত্র"
-
-#: modules/codec/schroedinger.c:104 modules/codec/schroedinger.c:105
-msgid "Inter pictures can refer to previous or future pictures"
-msgstr "আন্তঃ ছবি পূর্ববর্তী বা ভবিষ্যতে ছবি পাঠাতে পারেন"
-
-#: modules/codec/schroedinger.c:109
-msgid "Constant quality factor"
-msgstr "ধ্রুব গুনমান ফ্যাক্টর"
-
-#: modules/codec/schroedinger.c:110
-msgid "Quality factor to use in constant quality mode"
-msgstr "গুণ ফ্যাক্টর ধ্রুবক মানের মোডে ব্যবহার করার জন্য"
-
-#: modules/codec/schroedinger.c:113
-msgid "Noise Threshold"
-msgstr "নয়েজ বিক্রেতার"
-
-#: modules/codec/schroedinger.c:114
-msgid "Noise threshold to use in constant noise threshold mode"
-msgstr "নয়েজ থ্রেশহোল্ড ধ্রুবক গোলমাল থ্রেশহোল্ড মোডে ব্যবহার করার জন্য"
-
-#: modules/codec/schroedinger.c:117
-msgid "CBR bitrate (kbps)"
-msgstr "CBR বিটরেট (কিলোবিট/সেকেন্ড)"
-
-#: modules/codec/schroedinger.c:118
-msgid "Target bitrate in kbps when encoding in constant bitrate mode"
-msgstr "Kbps লক্ষ্য বিটরেট ধ্রুবক বিটরেট মোডে যখন এনকোডিং"
-
-#: modules/codec/schroedinger.c:121
-msgid "Maximum bitrate (kbps)"
-msgstr "সর্বাধিক বিটরেট (Kbps)"
-
-#: modules/codec/schroedinger.c:122
-msgid "Maximum bitrate in kbps when encoding in constant bitrate mode"
-msgstr "Kbps মধ্যে সর্বাধিক বিটরেট ধ্রুবক বিটরেট মোডে যখন এনকোডিং"
-
-#: modules/codec/schroedinger.c:125
-msgid "Minimum bitrate (kbps)"
-msgstr "নূন্যতম বিটরেট (Kbps)"
-
-#: modules/codec/schroedinger.c:126
-msgid "Minimum bitrate in kbps when encoding in constant bitrate mode"
-msgstr "Kbps মধ্যে নূন্যতম বিটরেট ধ্রুবক বিটরেট মোডে যখন এনকোডিং"
-
-#: modules/codec/schroedinger.c:129
-msgid "GOP length"
-msgstr "টেস্ট দ্বারা"
-
-#: modules/codec/schroedinger.c:130
-msgid ""
-"Number of pictures between successive sequence headers i.e. length of the "
-"group of pictures"
-msgstr "ধারাবাহিক ক্রম হেডার ছবি দলের মধ্যে বড় দৈর্ঘ্য ছবি সংখ্যা"
-
-#: modules/codec/schroedinger.c:134
-msgid "Prefilter"
-msgstr "পূর্বপরিশোধক"
-
-#: modules/codec/schroedinger.c:135
-msgid "Enable adaptive prefiltering"
-msgstr "অ্যাডাপ্টিভ পূর্বপরিশোধন সক্রিয় করা হবে"
-
-#: modules/codec/schroedinger.c:147
-msgid "No pre-filtering"
-msgstr "কোনো প্রাক ফিল্টারিং"
-
-#: modules/codec/schroedinger.c:148
-msgid "Centre Weighted Median"
-msgstr "সেন্টার ওয়েইটেড মিডিয়ান"
-
-#: modules/codec/schroedinger.c:149
-msgid "Gaussian Low Pass Filter"
-msgstr "গসীয়ান নিম্ন পাস ফিল্টার"
-
-#: modules/codec/schroedinger.c:150
-msgid "Add Noise"
-msgstr "নয়েজ যোগ করুন"
-
-#: modules/codec/schroedinger.c:151
-msgid "Gaussian Adaptive Low Pass Filter"
-msgstr "গসীয়ান অভিযোজিত নিম্ন পাস ফিল্টার"
-
-#: modules/codec/schroedinger.c:152
-msgid "Low Pass Filter"
-msgstr "নিম্ন পাস ফিল্টার"
-
-#: modules/codec/schroedinger.c:156
-msgid "Amount of prefiltering"
-msgstr "পূর্বপরিশোধনের পরিমান"
-
-#: modules/codec/schroedinger.c:157
-msgid "Higher value implies more prefiltering"
-msgstr "মান যত বেশী হবে পূর্বপরিশোধনও তত বেশী হবে"
-
-#: modules/codec/schroedinger.c:160
-msgid "Picture coding mode"
-msgstr "ছবি কোডিং মোড"
-
-#: modules/codec/schroedinger.c:161
-msgid ""
-"Field coding is where interlaced fields are coded separately as opposed to a "
-"pseudo-progressive frame"
-msgstr ""
-"মাঠ কোডিং করা হয় যেখানে আলাদাভাবে ইন্টারলেসড ক্ষেত্র কোডেড একটি ছদ্ম প্রগতিশীল "
-"ফ্রেম থেকে ভিন্ন হয়"
-
-#: modules/codec/schroedinger.c:166
-msgid "auto - let encoder decide based upon input (Best)"
-msgstr ""
-"স্বয়ংক্রিয় - এনকোডারকে ইনপুটের উপর ভিত্তি করে সিদ্ধান্ত নিতে দিন (সর্বাপেক্ষা শ্রেয়)"
-
-#: modules/codec/schroedinger.c:167
-msgid "force coding frame as single picture"
-msgstr "একক ছবি হিসেবে কোডিং ফ্রেম কার্যকর করা হবে"
-
-#: modules/codec/schroedinger.c:168
-msgid "force coding frame as separate interlaced fields"
-msgstr "পৃথককৃত ইন্টারলেসড ফিল্ড হিসেবে কোডিং ফ্রেম কার্যকর করা হবে"
-
-#: modules/codec/schroedinger.c:173
-msgid "Size of motion compensation blocks"
-msgstr "গতি ক্ষতিপূরন ব্লকের ফাইলের আকার"
-
-#: modules/codec/schroedinger.c:182 modules/codec/schroedinger.c:199
-#: modules/codec/schroedinger.c:297 modules/codec/schroedinger.c:338
-msgid "automatic - let encoder decide based upon input (Best)"
-msgstr "স্বয়ংক্রিয় - এনকোডার সিদ্ধান্ত নিতে দিন ইনপুট (শ্রেষ্ঠ) উপর ভিত্তি করে"
-
-#: modules/codec/schroedinger.c:183
-msgid "small - use small motion compensation blocks"
-msgstr "ছোট - ছোট ব্যবহার গতি ক্ষতিপূরন ব্লকের"
-
-#: modules/codec/schroedinger.c:184
-msgid "medium - use medium motion compensation blocks"
-msgstr "মাঝারি - ব্যবহার মাঝারি গতি ক্ষতিপূরন ব্লকের"
-
-#: modules/codec/schroedinger.c:185
-msgid "large - use large motion compensation blocks"
-msgstr "মাঝারি - ব্যবহার মাঝারি গতি ক্ষতিপূরন ব্লকের"
-
-#: modules/codec/schroedinger.c:190
-msgid "Overlap of motion compensation blocks"
-msgstr "গতি ক্ষতিপূরন ব্লকের ওভারল্যাপ"
-
-#: modules/codec/schroedinger.c:200
-msgid "none - Motion compensation blocks do not overlap"
-msgstr "একটিও না - মোশন ক্ষতিপূরণ না ব্লক ওভারল্যাপ না"
-
-#: modules/codec/schroedinger.c:201
-msgid "partial - Motion compensation blocks only partially overlap"
-msgstr "আংশিক - শুধুমাত্র মোশন ক্ষতিপূরণ ব্লক আংশিকভাবে আবৃত করা"
-
-#: modules/codec/schroedinger.c:202
-msgid "full - Motion compensation blocks fully overlap"
-msgstr "পূর্ণ - সম্পূর্ণরূপে মোশন ক্ষতিপূরণ ব্লক ওভারল্যাপ"
-
-#: modules/codec/schroedinger.c:207
-msgid "Motion Vector precision"
-msgstr "গতি ভেক্টর প্রিসিশন"
-
-#: modules/codec/schroedinger.c:208
-msgid "Motion Vector precision in pels"
-msgstr "Pels গতি ভেক্টর প্রিসিশন"
-
-#: modules/codec/schroedinger.c:214
-msgid "Three component motion estimation"
-msgstr "তিন কম্পোনেন্ট গতি মূল্যায়ন"
-
-#: modules/codec/schroedinger.c:215
-msgid "Use chroma as part of the motion estimation process"
-msgstr "গতি এমূল্যায়ন প্রসেসের অংশ হিসেবে ক্রোমা ব্যবহার করা হবে"
-
-#: modules/codec/schroedinger.c:218
-msgid "Intra picture DWT filter"
-msgstr "ইন্ট্রা পিকচার DWT পরিশোধক"
-
-#: modules/codec/schroedinger.c:221
-msgid "Inter picture DWT filter"
-msgstr "ইন্টার পিকচার DWT পরিশোধক"
-
-#: modules/codec/schroedinger.c:244
-msgid "Number of DWT iterations"
-msgstr "DWT পুনরাবৃত্তির সংখ্যা"
-
-#: modules/codec/schroedinger.c:245
-msgid "Also known as DWT levels"
-msgstr "DWT স্তর হিসেবেও পরিচিত"
-
-#: modules/codec/schroedinger.c:250
-msgid "Enable multiple quantizers"
-msgstr "একাধিক কোয়ান্টাইজার সক্রিয় করা হবে"
-
-#: modules/codec/schroedinger.c:251
-msgid "Enable multiple quantizers per subband (one per codeblock)"
-msgstr "প্রতি উপব্যান্ডে একাধিক কোয়ান্টাইজার সক্রিয় করা হবে (প্রতি কোডব্লকে একটি করে)"
-
-#: modules/codec/schroedinger.c:255
-msgid "Disable arithmetic coding"
-msgstr "পাটিগনিতীয় কোডিং নিষ্ক্রিয় করা হবে"
-
-#: modules/codec/schroedinger.c:256
-msgid "Use variable length codes instead, useful for very high bitrates"
-msgstr ""
-"পরিবর্তনযোগ্য দৈর্ঘ্যের কোড ব্যবহার করা হবে, অত্যন্ত উচ্চ বিটরেটের জন্য সুবিধাজনক"
-
-#: modules/codec/schroedinger.c:261
-msgid "perceptual weighting method"
-msgstr "প্রতক্ষ্যজ তৌল পদ্ধতি"
-
-#: modules/codec/schroedinger.c:272
-msgid "perceptual distance"
-msgstr "প্রতক্ষ্যজ দূরত্ব"
-
-#: modules/codec/schroedinger.c:273
-msgid "perceptual distance to calculate perceptual weight"
-msgstr "প্রতক্ষ্যজ দূরত্ব যাও প্রতক্ষ্যজ ওজন নিরূপণ"
-
-#: modules/codec/schroedinger.c:277
-msgid "Horizontal slices per frame"
-msgstr "ফ্রেম মাধ্যমে অনুভূমিক টুকরা"
-
-#: modules/codec/schroedinger.c:278
-msgid "Number of horizontal slices per frame in low delay mode"
-msgstr "ফ্রেম প্রতি অনুভূমিক কম বিলম্ব মোডে টুকরা সংখ্যা"
-
-#: modules/codec/schroedinger.c:282
-msgid "Vertical slices per frame"
-msgstr "ফ্রেম প্রতি উল্লম্ব টুকরা"
-
-#: modules/codec/schroedinger.c:283
-msgid "Number of vertical slices per frame in low delay mode"
-msgstr "কম বিলম্ব মোডে ফ্রেম প্রতি উল্লম্ব টুকরা সংখ্যা"
-
-#: modules/codec/schroedinger.c:287
-msgid "Size of code blocks in each subband"
-msgstr "প্রতিটি subband মধ্যে কোড ব্লক ফাইলের আকার"
-
-#: modules/codec/schroedinger.c:298
-msgid "small - use small code blocks"
-msgstr "ছোট - ছোট কোড ব্যবহার ব্লক"
-
-#: modules/codec/schroedinger.c:299
-msgid "medium - use medium sized code blocks"
-msgstr "মাঝারি - মাঝারি মাপের কোড ব্লক ব্যবহার"
-
-#: modules/codec/schroedinger.c:300
-msgid "large - use large code blocks"
-msgstr "ড় - বড় ব্যবহারের কোড ব্লক"
-
-#: modules/codec/schroedinger.c:301
-msgid "full - One code block per subband"
-msgstr "পূর্ণ - ওয়ান subband প্রতি কোড ব্লক"
-
-#: modules/codec/schroedinger.c:306
-msgid "Enable hierarchical Motion Estimation"
-msgstr "হায়ারারকিকাল মোশন মুল্যায়ন সক্ষম করুন"
-
-#: modules/codec/schroedinger.c:310
-msgid "Number of levels of downsampling"
-msgstr "Downsampling মাত্রা সংখ্যা"
-
-#: modules/codec/schroedinger.c:311
-msgid "Number of levels of downsampling in hierarchical motion estimation mode"
-msgstr "হায়ারারকিকাল গতি মুল্যায়ন মোডে downsampling মাত্রা সংখ্যা"
-
-#: modules/codec/schroedinger.c:315
-msgid "Enable Global Motion Estimation"
-msgstr "গ্লোবাল মোশন মুল্যায়ন সক্ষম করুন"
-
-#: modules/codec/schroedinger.c:319
-msgid "Enable Phase Correlation Estimation"
-msgstr "গ্লোবাল মোশন মুল্যায়ন সক্ষম করুন"
-
-#: modules/codec/schroedinger.c:323
-msgid "Enable Scene Change Detection"
-msgstr "সিন পরিবর্তন ডিটেকশন সক্ষম করুন"
-
-#: modules/codec/schroedinger.c:327
-msgid "Force Profile"
-msgstr "ফোর্স প্রোফাইল"
-
-#: modules/codec/schroedinger.c:339
-msgid "VC2 Low Delay Profile"
-msgstr "VC2 নিম্ন বিলম্ব প্রোফাইল"
-
-#: modules/codec/schroedinger.c:340
-msgid "VC2 Simple Profile"
-msgstr "VC2 সহজ প্রোফাইল"
-
-#: modules/codec/schroedinger.c:341
-msgid "VC2 Main Profile"
-msgstr "VC2 মুখ্য প্রোফাইল"
-
-#: modules/codec/schroedinger.c:342
-msgid "Main Profile"
-msgstr "মুখ্য প্রোফাইল"
-
-#: modules/codec/schroedinger.c:363
-msgid "Dirac video decoder using libschroedinger"
-msgstr "Dirac ভিডিও সঙ্কেতমোচক libschroedinger ব্যবহার"
-
-#: modules/codec/schroedinger.c:371
-msgid "Dirac video encoder using libschroedinger"
-msgstr "libschroedinger ব্যবহার করে Dirac ভিডিও এনকোডার"
 
 #: modules/codec/scte18.c:41
 #, fuzzy
@@ -15245,14 +14869,6 @@ msgstr "যদি ফাইলটি বর্তমানে উপস্থি
 msgid "File dumper"
 msgstr "ফাইল ডাম্প"
 
-#: modules/demux/dirac.c:41
-msgid "Value to adjust dts by"
-msgstr "dts-কে যে মানের সাথে মানানসই করা হবে"
-
-#: modules/demux/dirac.c:54
-msgid "Dirac video demuxer"
-msgstr "Dirac ভিডিও ডিমাক্সার"
-
 #: modules/demux/directory.c:94
 #, fuzzy
 msgid "Directory import"
@@ -15737,8 +15353,8 @@ msgstr "অতিরিক্ত PMT"
 #: modules/demux/mpeg/ts.c:82
 msgid "Allows a user to specify an extra pmt (pmt_pid=pid:stream_type[,...])."
 msgstr ""
-"কোনো ব্যবহারকারীকে একটি অতিরিক্ত pmt উল্লেখ করতে দেয় (pmt_pid=pid:"
-"stream_type[,...])।"
+"কোনো ব্যবহারকারীকে একটি অতিরিক্ত pmt উল্লেখ করতে দেয় "
+"(pmt_pid=pid:stream_type[,...])।"
 
 #: modules/demux/mpeg/ts.c:84
 msgid "Set id of ES to PID"
@@ -16323,8 +15939,8 @@ msgid ""
 "\"><span style=\" text-decoration: underline; color:#0057ae;\">VideoLAN</"
 "span></a> community.</p><p>VLC uses its internal codecs, works on "
 "essentially every popular platform, and can read almost all files, CDs, "
-"DVDs, network streams, capture cards and other media formats!</p><p><a href="
-"\"http://www.videolan.org/contribute/\"><span style=\" text-decoration: "
+"DVDs, network streams, capture cards and other media formats!</p><p><a "
+"href=\"http://www.videolan.org/contribute/\"><span style=\" text-decoration: "
 "underline; color:#0057ae;\">Help and join us!</span></a>"
 msgstr ""
 
@@ -16619,8 +16235,8 @@ msgstr "ইনপুট পরিবর্তিত হয়েছে"
 
 #: modules/gui/macosx/VLCBookmarksWindowController.m:215
 msgid ""
-"Input has changed, unable to save bookmark. Suspending playback with \"Pause"
-"\" while editing bookmarks to ensure to keep the same input."
+"Input has changed, unable to save bookmark. Suspending playback with "
+"\"Pause\" while editing bookmarks to ensure to keep the same input."
 msgstr ""
 "ইনপুট পরিবর্তিত হয়েছে, বুকমার্ক সংরক্ষণ করতে ব্যর্থ। একই ইনপুট রাখা নিশ্চিত করার জন্য "
 "বুকমার্ক সম্পাদনা করার সময় প্লেব্যাক \"বিরতি\" এর মাধ্যমে থামানো হচ্ছে।"
@@ -22256,8 +21872,8 @@ msgstr "Lua ইন্টারফেস কনফিগারেশন"
 
 #: modules/lua/vlc.c:53
 msgid ""
-"Lua interface configuration string. Format is: '[\"<interface module name>"
-"\"] = { <option> = <value>, ...}, ...'."
+"Lua interface configuration string. Format is: '[\"<interface module "
+"name>\"] = { <option> = <value>, ...}, ...'."
 msgstr ""
 "Lua ইন্টারফেস কনফিগারেশন স্ট্রিং। ফরম্যাট হলো: '[\"<ইন্টারফেস মডিউলের নাম>\"] = "
 "{ <option> = <value>, ...}, ...'."
@@ -23310,8 +22926,8 @@ msgid ""
 "in bytes"
 msgstr ""
 "ASF বিটের হার অনুমান করার চেষ্টা করা হবে না। এটি নির্ধারণ করা হলে আপনি উইন্ডোজ "
-"মিডিয়া প্লেয়ার কিভাবে স্ট্রীম করা বিষয়বস্তু ক্যাশ করবে তা নিয়ন্ত্রণ করতে পারবেন। অডিও"
-"+ভিডিও বিটের হার বাইটে সেট করা হবে"
+"মিডিয়া প্লেয়ার কিভাবে স্ট্রীম করা বিষয়বস্তু ক্যাশ করবে তা নিয়ন্ত্রণ করতে পারবেন। "
+"অডিও+ভিডিও বিটের হার বাইটে সেট করা হবে"
 
 #: modules/mux/asf.c:73
 msgid "ASF muxer"
@@ -23681,10 +23297,6 @@ msgstr ""
 #: modules/packetizer/copy.c:48
 msgid "Copy packetizer"
 msgstr "প্যাকেটাইজার অনুলিপি করা হবে"
-
-#: modules/packetizer/dirac.c:87
-msgid "Dirac packetizer"
-msgstr "Dirac প্যাকেটাইজার"
 
 #: modules/packetizer/dts.c:47
 msgid "DTS audio packetizer"
@@ -29623,6 +29235,303 @@ msgstr "AAAA; "
 msgid "Media Manager List"
 msgstr "মিডিয়া ম্যানেজার তালিকা"
 
+#~ msgid "4:2:0"
+#~ msgstr "৪:২:০"
+
+#~ msgid "4:2:2"
+#~ msgstr "৪:২:২"
+
+#~ msgid "4:4:4"
+#~ msgstr "৪:৪:৪"
+
+#~ msgid "Rate control method"
+#~ msgstr "হার নিয়ন্ত্রণ পদ্ধতি"
+
+#~ msgid "Method used to encode the video sequence"
+#~ msgstr "পদ্ধতি ভিডিও ক্রম সঙ্কেতাক্ষরে লিখা ব্যবহৃত"
+
+#~ msgid "Constant noise threshold mode"
+#~ msgstr "কনস্ট্যান্ট গোলমাল থ্রেশহোল্ড মোড"
+
+#~ msgid "Constant bitrate mode (CBR)"
+#~ msgstr "কনস্ট্যান্ট বিটরেট মোড (CBR)"
+
+#~ msgid "Low Delay mode"
+#~ msgstr "নিম্ন বিলম্ব মোড"
+
+#~ msgid "Lossless mode"
+#~ msgstr "অবচয়হীন মোড"
+
+#~ msgid "Constant lambda mode"
+#~ msgstr "কনস্ট্যান্ট ল্যামডা মোড"
+
+#~ msgid "Constant error mode"
+#~ msgstr "কনস্ট্যান্ট ত্রুটি মোড"
+
+#~ msgid "Constant quality mode"
+#~ msgstr "কনস্ট্যান্ট গুণমান মোড"
+
+#~ msgid "GOP structure"
+#~ msgstr "টেস্ট গঠন"
+
+#~ msgid "GOP structure used to encode the video sequence"
+#~ msgstr "টেস্ট কাঠামো ভিডিও ক্রম সঙ্কেতাক্ষরে লিখা ব্যবহৃত"
+
+#~ msgid ""
+#~ "No fixed gop structure. A picture can be intra or inter and refer to "
+#~ "previous or future pictures."
+#~ msgstr ""
+#~ "কোন নির্দিষ্ট টেস্ট গঠন. একটি ছবি অথবা ভিতরে আন্ত এবং হতে পড়ুন আগের বা ভবিষ্যতে "
+#~ "ছবি দিতে পারেন."
+
+#~ msgid "I-frame only sequence"
+#~ msgstr "আমি-ফ্রেম শুধুমাত্র ক্রম"
+
+#~ msgid "Inter pictures refere to previous pictures only"
+#~ msgstr "আন্তঃ আগের ছবি ছবি refere শুধুমাত্র"
+
+#~ msgid "Inter pictures can refer to previous or future pictures"
+#~ msgstr "আন্তঃ ছবি পূর্ববর্তী বা ভবিষ্যতে ছবি পাঠাতে পারেন"
+
+#~ msgid "Constant quality factor"
+#~ msgstr "ধ্রুব গুনমান ফ্যাক্টর"
+
+#~ msgid "Quality factor to use in constant quality mode"
+#~ msgstr "গুণ ফ্যাক্টর ধ্রুবক মানের মোডে ব্যবহার করার জন্য"
+
+#~ msgid "Noise Threshold"
+#~ msgstr "নয়েজ বিক্রেতার"
+
+#~ msgid "Noise threshold to use in constant noise threshold mode"
+#~ msgstr "নয়েজ থ্রেশহোল্ড ধ্রুবক গোলমাল থ্রেশহোল্ড মোডে ব্যবহার করার জন্য"
+
+#~ msgid "CBR bitrate (kbps)"
+#~ msgstr "CBR বিটরেট (কিলোবিট/সেকেন্ড)"
+
+#~ msgid "Target bitrate in kbps when encoding in constant bitrate mode"
+#~ msgstr "Kbps লক্ষ্য বিটরেট ধ্রুবক বিটরেট মোডে যখন এনকোডিং"
+
+#~ msgid "Maximum bitrate (kbps)"
+#~ msgstr "সর্বাধিক বিটরেট (Kbps)"
+
+#~ msgid "Maximum bitrate in kbps when encoding in constant bitrate mode"
+#~ msgstr "Kbps মধ্যে সর্বাধিক বিটরেট ধ্রুবক বিটরেট মোডে যখন এনকোডিং"
+
+#~ msgid "Minimum bitrate (kbps)"
+#~ msgstr "নূন্যতম বিটরেট (Kbps)"
+
+#~ msgid "Minimum bitrate in kbps when encoding in constant bitrate mode"
+#~ msgstr "Kbps মধ্যে নূন্যতম বিটরেট ধ্রুবক বিটরেট মোডে যখন এনকোডিং"
+
+#~ msgid "GOP length"
+#~ msgstr "টেস্ট দ্বারা"
+
+#~ msgid ""
+#~ "Number of pictures between successive sequence headers i.e. length of the "
+#~ "group of pictures"
+#~ msgstr "ধারাবাহিক ক্রম হেডার ছবি দলের মধ্যে বড় দৈর্ঘ্য ছবি সংখ্যা"
+
+#~ msgid "Prefilter"
+#~ msgstr "পূর্বপরিশোধক"
+
+#~ msgid "Enable adaptive prefiltering"
+#~ msgstr "অ্যাডাপ্টিভ পূর্বপরিশোধন সক্রিয় করা হবে"
+
+#~ msgid "No pre-filtering"
+#~ msgstr "কোনো প্রাক ফিল্টারিং"
+
+#~ msgid "Centre Weighted Median"
+#~ msgstr "সেন্টার ওয়েইটেড মিডিয়ান"
+
+#~ msgid "Gaussian Low Pass Filter"
+#~ msgstr "গসীয়ান নিম্ন পাস ফিল্টার"
+
+#~ msgid "Add Noise"
+#~ msgstr "নয়েজ যোগ করুন"
+
+#~ msgid "Gaussian Adaptive Low Pass Filter"
+#~ msgstr "গসীয়ান অভিযোজিত নিম্ন পাস ফিল্টার"
+
+#~ msgid "Low Pass Filter"
+#~ msgstr "নিম্ন পাস ফিল্টার"
+
+#~ msgid "Amount of prefiltering"
+#~ msgstr "পূর্বপরিশোধনের পরিমান"
+
+#~ msgid "Higher value implies more prefiltering"
+#~ msgstr "মান যত বেশী হবে পূর্বপরিশোধনও তত বেশী হবে"
+
+#~ msgid "Picture coding mode"
+#~ msgstr "ছবি কোডিং মোড"
+
+#~ msgid ""
+#~ "Field coding is where interlaced fields are coded separately as opposed "
+#~ "to a pseudo-progressive frame"
+#~ msgstr ""
+#~ "মাঠ কোডিং করা হয় যেখানে আলাদাভাবে ইন্টারলেসড ক্ষেত্র কোডেড একটি ছদ্ম প্রগতিশীল "
+#~ "ফ্রেম থেকে ভিন্ন হয়"
+
+#~ msgid "auto - let encoder decide based upon input (Best)"
+#~ msgstr ""
+#~ "স্বয়ংক্রিয় - এনকোডারকে ইনপুটের উপর ভিত্তি করে সিদ্ধান্ত নিতে দিন (সর্বাপেক্ষা "
+#~ "শ্রেয়)"
+
+#~ msgid "force coding frame as single picture"
+#~ msgstr "একক ছবি হিসেবে কোডিং ফ্রেম কার্যকর করা হবে"
+
+#~ msgid "force coding frame as separate interlaced fields"
+#~ msgstr "পৃথককৃত ইন্টারলেসড ফিল্ড হিসেবে কোডিং ফ্রেম কার্যকর করা হবে"
+
+#~ msgid "Size of motion compensation blocks"
+#~ msgstr "গতি ক্ষতিপূরন ব্লকের ফাইলের আকার"
+
+#~ msgid "automatic - let encoder decide based upon input (Best)"
+#~ msgstr "স্বয়ংক্রিয় - এনকোডার সিদ্ধান্ত নিতে দিন ইনপুট (শ্রেষ্ঠ) উপর ভিত্তি করে"
+
+#~ msgid "small - use small motion compensation blocks"
+#~ msgstr "ছোট - ছোট ব্যবহার গতি ক্ষতিপূরন ব্লকের"
+
+#~ msgid "medium - use medium motion compensation blocks"
+#~ msgstr "মাঝারি - ব্যবহার মাঝারি গতি ক্ষতিপূরন ব্লকের"
+
+#~ msgid "large - use large motion compensation blocks"
+#~ msgstr "মাঝারি - ব্যবহার মাঝারি গতি ক্ষতিপূরন ব্লকের"
+
+#~ msgid "Overlap of motion compensation blocks"
+#~ msgstr "গতি ক্ষতিপূরন ব্লকের ওভারল্যাপ"
+
+#~ msgid "none - Motion compensation blocks do not overlap"
+#~ msgstr "একটিও না - মোশন ক্ষতিপূরণ না ব্লক ওভারল্যাপ না"
+
+#~ msgid "partial - Motion compensation blocks only partially overlap"
+#~ msgstr "আংশিক - শুধুমাত্র মোশন ক্ষতিপূরণ ব্লক আংশিকভাবে আবৃত করা"
+
+#~ msgid "full - Motion compensation blocks fully overlap"
+#~ msgstr "পূর্ণ - সম্পূর্ণরূপে মোশন ক্ষতিপূরণ ব্লক ওভারল্যাপ"
+
+#~ msgid "Motion Vector precision"
+#~ msgstr "গতি ভেক্টর প্রিসিশন"
+
+#~ msgid "Motion Vector precision in pels"
+#~ msgstr "Pels গতি ভেক্টর প্রিসিশন"
+
+#~ msgid "Three component motion estimation"
+#~ msgstr "তিন কম্পোনেন্ট গতি মূল্যায়ন"
+
+#~ msgid "Use chroma as part of the motion estimation process"
+#~ msgstr "গতি এমূল্যায়ন প্রসেসের অংশ হিসেবে ক্রোমা ব্যবহার করা হবে"
+
+#~ msgid "Intra picture DWT filter"
+#~ msgstr "ইন্ট্রা পিকচার DWT পরিশোধক"
+
+#~ msgid "Inter picture DWT filter"
+#~ msgstr "ইন্টার পিকচার DWT পরিশোধক"
+
+#~ msgid "Number of DWT iterations"
+#~ msgstr "DWT পুনরাবৃত্তির সংখ্যা"
+
+#~ msgid "Also known as DWT levels"
+#~ msgstr "DWT স্তর হিসেবেও পরিচিত"
+
+#~ msgid "Enable multiple quantizers"
+#~ msgstr "একাধিক কোয়ান্টাইজার সক্রিয় করা হবে"
+
+#~ msgid "Enable multiple quantizers per subband (one per codeblock)"
+#~ msgstr ""
+#~ "প্রতি উপব্যান্ডে একাধিক কোয়ান্টাইজার সক্রিয় করা হবে (প্রতি কোডব্লকে একটি করে)"
+
+#~ msgid "Disable arithmetic coding"
+#~ msgstr "পাটিগনিতীয় কোডিং নিষ্ক্রিয় করা হবে"
+
+#~ msgid "Use variable length codes instead, useful for very high bitrates"
+#~ msgstr ""
+#~ "পরিবর্তনযোগ্য দৈর্ঘ্যের কোড ব্যবহার করা হবে, অত্যন্ত উচ্চ বিটরেটের জন্য সুবিধাজনক"
+
+#~ msgid "perceptual weighting method"
+#~ msgstr "প্রতক্ষ্যজ তৌল পদ্ধতি"
+
+#~ msgid "perceptual distance"
+#~ msgstr "প্রতক্ষ্যজ দূরত্ব"
+
+#~ msgid "perceptual distance to calculate perceptual weight"
+#~ msgstr "প্রতক্ষ্যজ দূরত্ব যাও প্রতক্ষ্যজ ওজন নিরূপণ"
+
+#~ msgid "Horizontal slices per frame"
+#~ msgstr "ফ্রেম মাধ্যমে অনুভূমিক টুকরা"
+
+#~ msgid "Number of horizontal slices per frame in low delay mode"
+#~ msgstr "ফ্রেম প্রতি অনুভূমিক কম বিলম্ব মোডে টুকরা সংখ্যা"
+
+#~ msgid "Vertical slices per frame"
+#~ msgstr "ফ্রেম প্রতি উল্লম্ব টুকরা"
+
+#~ msgid "Number of vertical slices per frame in low delay mode"
+#~ msgstr "কম বিলম্ব মোডে ফ্রেম প্রতি উল্লম্ব টুকরা সংখ্যা"
+
+#~ msgid "Size of code blocks in each subband"
+#~ msgstr "প্রতিটি subband মধ্যে কোড ব্লক ফাইলের আকার"
+
+#~ msgid "small - use small code blocks"
+#~ msgstr "ছোট - ছোট কোড ব্যবহার ব্লক"
+
+#~ msgid "medium - use medium sized code blocks"
+#~ msgstr "মাঝারি - মাঝারি মাপের কোড ব্লক ব্যবহার"
+
+#~ msgid "large - use large code blocks"
+#~ msgstr "ড় - বড় ব্যবহারের কোড ব্লক"
+
+#~ msgid "full - One code block per subband"
+#~ msgstr "পূর্ণ - ওয়ান subband প্রতি কোড ব্লক"
+
+#~ msgid "Enable hierarchical Motion Estimation"
+#~ msgstr "হায়ারারকিকাল মোশন মুল্যায়ন সক্ষম করুন"
+
+#~ msgid "Number of levels of downsampling"
+#~ msgstr "Downsampling মাত্রা সংখ্যা"
+
+#~ msgid ""
+#~ "Number of levels of downsampling in hierarchical motion estimation mode"
+#~ msgstr "হায়ারারকিকাল গতি মুল্যায়ন মোডে downsampling মাত্রা সংখ্যা"
+
+#~ msgid "Enable Global Motion Estimation"
+#~ msgstr "গ্লোবাল মোশন মুল্যায়ন সক্ষম করুন"
+
+#~ msgid "Enable Phase Correlation Estimation"
+#~ msgstr "গ্লোবাল মোশন মুল্যায়ন সক্ষম করুন"
+
+#~ msgid "Enable Scene Change Detection"
+#~ msgstr "সিন পরিবর্তন ডিটেকশন সক্ষম করুন"
+
+#~ msgid "Force Profile"
+#~ msgstr "ফোর্স প্রোফাইল"
+
+#~ msgid "VC2 Low Delay Profile"
+#~ msgstr "VC2 নিম্ন বিলম্ব প্রোফাইল"
+
+#~ msgid "VC2 Simple Profile"
+#~ msgstr "VC2 সহজ প্রোফাইল"
+
+#~ msgid "VC2 Main Profile"
+#~ msgstr "VC2 মুখ্য প্রোফাইল"
+
+#~ msgid "Main Profile"
+#~ msgstr "মুখ্য প্রোফাইল"
+
+#~ msgid "Dirac video decoder using libschroedinger"
+#~ msgstr "Dirac ভিডিও সঙ্কেতমোচক libschroedinger ব্যবহার"
+
+#~ msgid "Dirac video encoder using libschroedinger"
+#~ msgstr "libschroedinger ব্যবহার করে Dirac ভিডিও এনকোডার"
+
+#~ msgid "Value to adjust dts by"
+#~ msgstr "dts-কে যে মানের সাথে মানানসই করা হবে"
+
+#~ msgid "Dirac video demuxer"
+#~ msgstr "Dirac ভিডিও ডিমাক্সার"
+
+#~ msgid "Dirac packetizer"
+#~ msgstr "Dirac প্যাকেটাইজার"
+
 #, fuzzy
 #~ msgid "The Sound Font file (SF2/DLS) to use for synthesis."
 #~ msgstr "সফটওয়্যার সিনথেসিসের জন্য একটি শব্দ ফন্ট প্রয়োজন।"
@@ -29794,13 +29703,13 @@ msgstr "মিডিয়া ম্যানেজার তালিকা"
 #~ msgstr "RTSP পাসওয়ার্ড"
 
 #~ msgid ""
-#~ "HTTP proxy to be used It must be of the form http://[user[:pass]@]myproxy."
-#~ "mydomain:myport/ ; if empty, the http_proxy environment variable will be "
-#~ "tried."
+#~ "HTTP proxy to be used It must be of the form http://"
+#~ "[user[:pass]@]myproxy.mydomain:myport/ ; if empty, the http_proxy "
+#~ "environment variable will be tried."
 #~ msgstr ""
-#~ "যে HTTP প্রক্সি ব্যবহার করা হবে, সেটি অবশ্যই এই বিন্যাসে হতে হবে http://[user[:"
-#~ "pass]@]myproxy.mydomain:myport/ ; যদি খালি থাকে, http_proxy environment "
-#~ "ভেরিয়েবল ব্যবহারের চেষ্টা করা হবে।"
+#~ "যে HTTP প্রক্সি ব্যবহার করা হবে, সেটি অবশ্যই এই বিন্যাসে হতে হবে http://"
+#~ "[user[:pass]@]myproxy.mydomain:myport/ ; যদি খালি থাকে, http_proxy "
+#~ "environment ভেরিয়েবল ব্যবহারের চেষ্টা করা হবে।"
 
 #~ msgid "Video Capture width"
 #~ msgstr "ভিডিও ক্যাপচার প্রস্থ"
@@ -31898,15 +31807,15 @@ msgstr "মিডিয়া ম্যানেজার তালিকা"
 #~ msgid ""
 #~ "Force the subtiles format. Valid values are : \"microdvd\", \"subrip\", "
 #~ "\"subviewer\", \"ssa1\", \"ssa2-4\", \"ass\", \"vplayer\", \"sami\", "
-#~ "\"dvdsubtitle\", \"mpl2\", \"aqt\", \"pjs\", \"mpsub\", \"jacosub\", \"psb"
-#~ "\", \"realtext\", \"dks\", \"subviewer1\",  and \"auto\" (meaning "
+#~ "\"dvdsubtitle\", \"mpl2\", \"aqt\", \"pjs\", \"mpsub\", \"jacosub\", "
+#~ "\"psb\", \"realtext\", \"dks\", \"subviewer1\",  and \"auto\" (meaning "
 #~ "autodetection, this should always work)."
 #~ msgstr ""
 #~ "সাবটাইটেল বিন্যাস কার্যকর করা হবে। বৈধ মানগুলো হল: \"microdvd\", \"subrip\", "
 #~ "\"subviewer\", \"ssa1\", \"ssa2-4\", \"ass\", \"vplayer\", \"sami\", "
-#~ "\"dvdsubtitle\", \"mpl2\", \"aqt\", \"pjs\", \"mpsub\", \"jacosub\", \"psb"
-#~ "\", \"realtext\", \"dks\", \"subviewer1\",  এবং \"auto\" (মানে স্বয়ংক্রিয় "
-#~ "শনাক্তকরন, এটি অবশ্যই কাজ করবে)।"
+#~ "\"dvdsubtitle\", \"mpl2\", \"aqt\", \"pjs\", \"mpsub\", \"jacosub\", "
+#~ "\"psb\", \"realtext\", \"dks\", \"subviewer1\",  এবং \"auto\" (মানে "
+#~ "স্বয়ংক্রিয় শনাক্তকরন, এটি অবশ্যই কাজ করবে)।"
 
 #~ msgid "Do not complain on encrypted PES."
 #~ msgstr "এনক্রিপ্ট করা PES এ নালিশ করা হবে না।"
@@ -32117,13 +32026,13 @@ msgstr "মিডিয়া ম্যানেজার তালিকা"
 #~ "লগ ফরম্যাট উল্লেখ করা হবে। বিদ্যমান পছন্দগুলো হলো \"লেখ\" (ডিফল্ট) এবং \"html\"।"
 
 #~ msgid ""
-#~ "Specify the log format. Available choices are \"text\" (default), \"html"
-#~ "\", \"syslog\" (special mode to send to syslog instead of file), and "
-#~ "\"android\" (special mode to send to android logging facility)."
+#~ "Specify the log format. Available choices are \"text\" (default), "
+#~ "\"html\", \"syslog\" (special mode to send to syslog instead of file), "
+#~ "and \"android\" (special mode to send to android logging facility)."
 #~ msgstr ""
 #~ "লগ ফরম্যাট উল্লেখ করুন. উপলব্ধ পছন্দ হল \"টেক্সট\" (ডিফল্ট), \"এইচটিএমএল\", "
-#~ "\"syslog\" (বিশেষ মোডের পরিবর্তে ফাইলের syslog পাঠাবার), এবং \"Android"
-#~ "\" (বিশেষ মোড Android লগিং সুবিধা পাঠাবার)."
+#~ "\"syslog\" (বিশেষ মোডের পরিবর্তে ফাইলের syslog পাঠাবার), এবং \"Android\" "
+#~ "(বিশেষ মোড Android লগিং সুবিধা পাঠাবার)."
 
 #~ msgid ""
 #~ "Select the syslog facility where logs will be forwarded. Available "
@@ -32318,8 +32227,8 @@ msgstr "মিডিয়া ম্যানেজার তালিকা"
 
 #~ msgid ""
 #~ "Your video output acceleration driver does not support the required "
-#~ "resolution: %ux%u pixels. The maximum supported resolution is %<PRIu32>x"
-#~ "%<PRIu32>.\n"
+#~ "resolution: %ux%u pixels. The maximum supported resolution is "
+#~ "%<PRIu32>x%<PRIu32>.\n"
 #~ "Video output acceleration will be disabled. However, rendering videos "
 #~ "with overly large resolution may cause severe performance degration."
 #~ msgstr ""
@@ -32389,12 +32298,12 @@ msgstr "মিডিয়া ম্যানেজার তালিকা"
 
 #~ msgid ""
 #~ "Use a unique dbus service id to identify this VLC instance on the DBUS "
-#~ "bus. The process identifier (PID) is added to the service name: org.mpris."
-#~ "vlc-<pid>"
+#~ "bus. The process identifier (PID) is added to the service name: "
+#~ "org.mpris.vlc-<pid>"
 #~ msgstr ""
 #~ "একটি অনন্য সেবা dbus আইডি এই DBUS বাসের VLC ইনস্ট্যান্স সনাক্ত করতে ব্যবহার "
-#~ "করুন. প্রক্রিয়া আইডেন্টিফায়ার (PID) সাহায্যে পরিষেবা নাম যোগ করা হয়: org.mpris."
-#~ "vlc-<pid>"
+#~ "করুন. প্রক্রিয়া আইডেন্টিফায়ার (PID) সাহায্যে পরিষেবা নাম যোগ করা হয়: "
+#~ "org.mpris.vlc-<pid>"
 
 #~ msgid "Error when sending the Crash Report"
 #~ msgstr "ক্র্যাশ রিপোর্ট প্রেরনের সময় ত্রুটি"

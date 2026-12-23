@@ -1,0 +1,10 @@
+style/qmldir.qrc: style/qmldir
+style/res.qrc style/qmldir: style/qml_modules.stamp style/plugins.qmltypes
+style/metatypes.moc.json: style/metatypes.stamp
+style/plugins.qmltypes: style/qmltypes.stamp
+style/qmlcachegen.rsp: $(builddir)/style/res.qrc
+style/qmlcache_loader.cpp: style/qmlcachegen.rsp
+style/qmlassets.cpp: $(builddir)/style/qmldir.qrc $(builddir)/style/res.qrc
+style/qmlassets.cpp: $(libqml_module_style_a_QML) $(libqml_module_style_a_Singleton_QML)
+$(libqml_module_style_a_QML:.qml=.cpp) $(libqml_module_style_a_Singleton_QML:.qml=.cpp): $(builddir)/style/res.qrc
+$(libqml_module_style_a_QML:.qml=.cpp) $(libqml_module_style_a_Singleton_QML:.qml=.cpp): $(builddir)/dialogs/qmldir $(builddir)/maininterface/qmldir $(builddir)/medialibrary/qmldir $(builddir)/menus/qmldir $(builddir)/network/qmldir $(builddir)/player/qmldir $(builddir)/playercontrols/qmldir $(builddir)/playlist/qmldir $(builddir)/style/qmldir $(builddir)/util/qmldir $(builddir)/widgets/qmldir

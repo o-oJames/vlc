@@ -38,6 +38,13 @@
  * import module (modules/demux/playlist/torrent.cpp) when opening a .torrent
  * file, so that every media file of the torrent shows up in the playlist.
  *
+ * Playback is progressive ("on air"): reads only wait for the pieces they
+ * need, so playback starts as soon as the first pieces arrive, long before
+ * the file is complete. A deadline window ahead of the read position keeps
+ * the download sequential, and the last pieces of the file are prefetched
+ * early since container indexes (MP4 moov, MKV cues, AVI index) usually sit
+ * at the end and are needed before playback can start.
+ *
  * A single libtorrent session is shared by all open torrent accesses. The
  * torrent itself is shared (and reference counted) between accesses playing
  * different files of the same torrent, so the payload is only downloaded
@@ -153,6 +160,11 @@ namespace {
 constexpr size_t READAHEAD_BYTES = 8 * 1024 * 1024;
 constexpr int READAHEAD_MIN = 4;   /* pieces */
 constexpr int READAHEAD_MAX = 64;  /* pieces */
+
+/* Tail prefetch: container indexes usually sit at the end of the file. */
+constexpr size_t TAIL_BYTES = 2 * 1024 * 1024;
+constexpr int TAIL_MIN = 1;  /* pieces */
+constexpr int TAIL_MAX = 8;  /* pieces */
 
 /* A piece fetched from the libtorrent disk thread. */
 struct PieceBuffer
@@ -308,6 +320,7 @@ struct access_sys_t
     int first_piece, last_piece; /* inclusive range of pieces covering the file */
     int readahead;
     int deadline_first = 0, deadline_last = 0; /* half-open piece window */
+    int tail_first = 0, tail_last = 0; /* half-open tail prefetch window */
 };
 
 /*****************************************************************************
@@ -324,7 +337,8 @@ static void UpdateDeadlines(access_sys_t *sys, int cur)
 
     const lt::torrent_handle &handle = sys->entry->handle;
     for (int p = sys->deadline_first; p < sys->deadline_last; p++)
-        if (p < first || p >= last)
+        if ((p < first || p >= last)
+            && (p < sys->tail_first || p >= sys->tail_last))
             handle.reset_piece_deadline(lt::piece_index_t(p));
     for (int p = first; p < last; p++)
         handle.set_piece_deadline(lt::piece_index_t(p), (p - cur) * 100);
@@ -644,6 +658,8 @@ static void ReleaseTorrent(access_sys_t *sys)
 
     for (int p = sys->deadline_first; p < sys->deadline_last; p++)
         entry.handle.reset_piece_deadline(lt::piece_index_t(p));
+    for (int p = sys->tail_first; p < sys->tail_last; p++)
+        entry.handle.reset_piece_deadline(lt::piece_index_t(p));
 
     auto it = entry.open_files.find(sys->file);
     if (it != entry.open_files.end() && --it->second == 0)
@@ -851,11 +867,26 @@ static int Open(vlc_object_t *obj)
         sys->readahead = std::clamp(
             static_cast<int>(READAHEAD_BYTES / sys->piece_length),
             READAHEAD_MIN, READAHEAD_MAX);
+        const int tail_count = std::clamp(
+            static_cast<int>(TAIL_BYTES / sys->piece_length),
+            TAIL_MIN, TAIL_MAX);
+        sys->tail_first = std::max(sys->first_piece,
+                                   sys->last_piece + 1 - tail_count);
+        sys->tail_last = sys->last_piece + 1;
 
         {
             std::lock_guard<std::mutex> lock(sys->session->mutex);
             sys->entry->open_files[file]++;
             UpdateFilePriorities(*sys->entry);
+
+            /* Start downloading right away, without waiting for the first
+             * read: the head window for playback, plus the file tail (at a
+             * lower urgency) for container indexes. */
+            UpdateDeadlines(sys, sys->first_piece);
+            const lt::torrent_handle &handle = sys->entry->handle;
+            for (int p = sys->tail_first; p < sys->tail_last; p++)
+                handle.set_piece_deadline(lt::piece_index_t(p),
+                                          1000 + (p - sys->tail_first) * 200);
         }
 
         msg_Dbg(obj, "streaming file \"%s\" (%" PRId64 " bytes) from torrent",

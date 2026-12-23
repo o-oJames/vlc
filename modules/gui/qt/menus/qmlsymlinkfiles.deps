@@ -1,0 +1,7 @@
+CLEANFILES += qmlimportdir/VLC/Menus/qmldir qmlimportdir/VLC/Menus/plugins.qmltypes
+CLEANFILES += menus/GlobalShortcuts.qml
+CLEANFILES += qmlimportdir/VLC/Menus/GlobalShortcuts.qml
+CLEANFILES += menus/Menubar.qml
+CLEANFILES += qmlimportdir/VLC/Menus/Menubar.qml
+CLEANFILES += menus/ShortcutExt.qml
+CLEANFILES += qmlimportdir/VLC/Menus/ShortcutExt.qml
