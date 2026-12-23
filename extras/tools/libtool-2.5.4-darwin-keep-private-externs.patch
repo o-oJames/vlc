@@ -1,0 +1,22 @@
+From: VLC local build fix
+Subject: [PATCH] libtool.m4: keep private externs in Darwin reload commands
+
+The new Apple linker (Xcode 26+) drops hidden-visibility symbol
+definitions when merging relocatable objects in chained 'ld -r' steps:
+a later object referencing a symbol already merged as a local definition
+turns that definition into an undefined symbol, breaking the libvlccore
+link. Passing -keep_private_externs keeps such symbols as private
+externs so later references bind correctly.
+
+diff --git a/m4/libtool.m4 b/m4/libtool.m4
+--- a/m4/libtool.m4
++++ b/m4/libtool.m4
+@@ -3630,7 +3630,7 @@
+     ;;
+   darwin*)
+     if test yes = "$GCC"; then
+-      reload_cmds='$LTCC $LTCFLAGS $stdlibflag $wl-r -o $output$reload_objs'
++      reload_cmds='$LTCC $LTCFLAGS $stdlibflag $wl-r $wl-keep_private_externs -o $output$reload_objs'
+     else
+       reload_cmds='$LD$reload_flag -o $output$reload_objs'
+     fi
