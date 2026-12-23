@@ -56,6 +56,9 @@
  * so that replaying a torrent does not download it again. When the
  * "torrent-keep-download" option is disabled, the data is deleted as soon
  * as the torrent is no longer used by any access, to save storage space.
+ * With "torrent-memory-only", nothing is written to disk at all: a custom
+ * in-memory disk I/O subsystem (torrent_memory.hpp) buffers the media in
+ * RAM for the duration of playback.
  */
 
 #ifdef HAVE_CONFIG_H
@@ -102,6 +105,7 @@
 #include <libtorrent/version.hpp>
 
 #include "torrent_common.h"
+#include "torrent_memory.hpp"
 
 namespace lt = libtorrent;
 
@@ -138,6 +142,13 @@ static inline const lt::file_storage &TorrentFiles(const lt::torrent_info &ti)
     "space. Switching between files of the same torrent may then " \
     "re-download some data.")
 
+#define MEMORY_TEXT N_("Play in memory only (no disk storage)")
+#define MEMORY_LONGTEXT N_( \
+    "Do not write any torrent data to disk. The media is buffered in RAM " \
+    "while playing and discarded afterwards. This saves storage space, " \
+    "but uses memory proportional to the file size and downloads the " \
+    "data again on each playback.")
+
 static int  Open(vlc_object_t *);
 static void Close(vlc_object_t *);
 
@@ -149,6 +160,7 @@ vlc_module_begin()
     add_integer("torrent-download-rate", 0, DOWNRATE_TEXT, DOWNRATE_LONGTEXT)
     add_integer("torrent-upload-rate", 0, UPRATE_TEXT, UPRATE_LONGTEXT)
     add_bool("torrent-keep-download", true, KEEP_TEXT, KEEP_LONGTEXT)
+    add_bool("torrent-memory-only", false, MEMORY_TEXT, MEMORY_LONGTEXT)
     set_capability("access", 0)
     add_shortcut("torrent", "magnet")
     set_callbacks(Open, Close)
@@ -196,7 +208,8 @@ struct Session
     bool stop = false;
     std::thread thread;
 
-    explicit Session(vlc_object_t *obj) : session(Settings(obj))
+    explicit Session(vlc_object_t *obj, bool memory)
+        : session(Params(obj, memory))
     {
         thread = std::thread([this] { DispatchAlerts(); });
     }
@@ -208,6 +221,19 @@ struct Session
             stop = true;
         }
         thread.join();
+    }
+
+    static lt::session_params Params(vlc_object_t *obj, bool memory)
+    {
+        lt::session_params params(Settings(obj));
+        if (memory)
+            params.disk_io_constructor =
+                [](lt::io_context &ios, lt::settings_interface const &s,
+                   lt::counters &c) -> std::unique_ptr<lt::disk_interface>
+                {
+                    return std::make_unique<vlc_torrent::MemoryDiskIO>(ios, s, c);
+                };
+        return params;
     }
 
     static lt::settings_pack Settings(vlc_object_t *obj)
@@ -271,15 +297,17 @@ struct Session
 };
 
 std::mutex session_mutex;
-Session *session_instance = nullptr;
+Session *session_instance = nullptr;        /* disk-backed */
+Session *session_instance_memory = nullptr; /* RAM-only */
 
-Session *AcquireSession(vlc_object_t *obj)
+Session *AcquireSession(vlc_object_t *obj, bool memory)
 {
     std::lock_guard<std::mutex> lock(session_mutex);
-    if (session_instance == nullptr)
-        session_instance = new Session(obj);
-    session_instance->refs++;
-    return session_instance;
+    Session *&inst = memory ? session_instance_memory : session_instance;
+    if (inst == nullptr)
+        inst = new Session(obj, memory);
+    inst->refs++;
+    return inst;
 }
 
 void ReleaseSession(Session *s)
@@ -287,8 +315,11 @@ void ReleaseSession(Session *s)
     std::lock_guard<std::mutex> lock(session_mutex);
     if (--s->refs == 0)
     {
+        if (session_instance == s)
+            session_instance = nullptr;
+        if (session_instance_memory == s)
+            session_instance_memory = nullptr;
         delete s;
-        session_instance = nullptr;
     }
 }
 
@@ -683,6 +714,7 @@ static int Open(vlc_object_t *obj)
     auto *access = (stream_t *)obj;
     const char *mrl = access->psz_url;
     const bool is_magnet = strncasecmp(mrl, "magnet:", 7) == 0;
+    const bool memory = var_InheritBool(access, "torrent-memory-only");
 
     lt::error_code ec;
     lt::add_torrent_params params;
@@ -699,8 +731,11 @@ static int Open(vlc_object_t *obj)
             return VLC_EGENERIC;
         }
 
-        /* Reuse cached metadata when available. */
-        cache_path = MetadataCachePath(params.info_hashes.get_best());
+        /* Reuse cached metadata when available. In memory-only mode nothing
+         * is written to disk, so the metadata cache is neither read nor
+         * written. */
+        if (!memory)
+            cache_path = MetadataCachePath(params.info_hashes.get_best());
         if (!cache_path.empty())
         {
             lt::error_code cec;
@@ -776,7 +811,7 @@ static int Open(vlc_object_t *obj)
 
     try
     {
-        sys->session = AcquireSession(obj);
+        sys->session = AcquireSession(obj, memory);
     }
     catch (const std::exception &e)
     {
