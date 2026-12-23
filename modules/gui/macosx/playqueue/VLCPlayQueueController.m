@@ -737,8 +737,21 @@ static const struct vlc_playlist_callbacks playlist_callbacks = {
         [self updateLastOpenedDate:url];
     }
 
+    /* A memory-only torrent must leave nothing on disk. Do not remember it in
+     * the media library: the library stores only the MRL (not the playback
+     * options), so on the next launch it would re-parse / thumbnail the stream
+     * without "torrent-memory-only" and download the payload to disk. */
+    BOOL memoryOnlyTorrent = NO;
+    for (NSString *option in optionsArray) {
+        if ([option hasPrefix:@"torrent-memory-only="]
+            && ![option isEqualToString:@"torrent-memory-only=0"]) {
+            memoryOnlyTorrent = YES;
+            break;
+        }
+    }
+
     /* Recent Streams menu */
-    if (url != nil && !url.isFileURL) {
+    if (url != nil && !url.isFileURL && !memoryOnlyTorrent) {
         vlc_medialibrary_t *ml = vlc_ml_instance_get(getIntf());
         if (ml != NULL) {
             const char *psz_uri = uri.UTF8String;

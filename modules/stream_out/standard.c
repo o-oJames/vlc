@@ -62,8 +62,8 @@
 #define DONE_TEXT N_("Completion marker file")
 #define DONE_LONGTEXT N_( \
     "If set, a marker file is written at this path when the output is closed "\
-    "after a clean end-of-stream. If the stream is interrupted or discontinuous, "\
-    "the destination and marker are removed instead. Used by torrent caching." )
+    "after a clean end-of-stream. A time index is also written so an interrupted "\
+    "output can be reused as a partial cache. Used by torrent caching." )
 
 static int      Open    ( vlc_object_t * );
 static void     Close   ( sout_stream_t * );

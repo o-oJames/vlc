@@ -202,9 +202,14 @@ to that height while it plays, and keeps only the smaller transcoded copy in
 as temporary and removed after playback, so the retained disk footprint is the
 reduced-resolution cache rather than the full payload.
 
-A cache is reused on later opens only after it finished cleanly: the transcode
-writes a `.done` marker on end-of-stream. Seeking or stopping early drops the
-partial cache, so a later open re-transcodes instead of playing a partial file.
+The transcode records a reusable time prefix in a `.idx` sidecar and writes a
+`.done` marker on a clean end-of-stream. **Partial caches are kept**: on a later
+open, if the requested position falls inside the cached prefix, VLC plays the
+cached low-resolution part first (via the `torrent_cache` demux filter) while it
+fetches the original torrent pieces for the switch point. When the cached prefix
+runs out, playback switches to the original torrent payload, so the picture
+becomes clearer as the source changes from the reduced cache to the original
+resolution. Seeking past the cached prefix goes straight to the original.
 Audio-only files are passed through the same path; pick *Original* to keep the
 untouched torrent payload.
 
