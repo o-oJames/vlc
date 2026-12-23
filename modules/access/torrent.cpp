@@ -23,6 +23,14 @@
  *
  * MRL syntax:
  *   torrent://<path to .torrent file>?file=<file index>
+ *   magnet:?xt=urn:btih:<info hash>[&...]
+ *   magnet:?xt=urn:btih:<info hash>[&...]&file=<file index>
+ *
+ * A magnet link without a "file" selection behaves as a playlist node: the
+ * metadata is fetched from the swarm (DHT/trackers/peers), then every media
+ * file is listed as a "magnet:...&file=<index>" subitem. Metadata fetched
+ * from a magnet is cached so that subitems (and later replays) do not have
+ * to fetch it again.
  *
  * The "file" option selects which file of the torrent to play (as listed in
  * the torrent info dictionary, 0-based). Without it, the largest video/audio
@@ -54,6 +62,7 @@
 #include <exception>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -66,6 +75,8 @@
 #include <vlc_common.h>
 #include <vlc_access.h>
 #include <vlc_configuration.h>
+#include <vlc_fs.h>
+#include <vlc_input_item.h>
 #include <vlc_interrupt.h>
 #include <vlc_plugin.h>
 #include <vlc_url.h>
@@ -74,11 +85,13 @@
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/download_priority.hpp>
 #include <libtorrent/load_torrent.hpp>
+#include <libtorrent/magnet_uri.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/settings_pack.hpp>
 #include <libtorrent/torrent_handle.hpp>
 #include <libtorrent/torrent_info.hpp>
 #include <libtorrent/torrent_status.hpp>
+#include <libtorrent/write_resume_data.hpp>
 #include <libtorrent/version.hpp>
 
 #include "torrent_common.h"
@@ -130,7 +143,7 @@ vlc_module_begin()
     add_integer("torrent-upload-rate", 0, UPRATE_TEXT, UPRATE_LONGTEXT)
     add_bool("torrent-keep-download", true, KEEP_TEXT, KEEP_LONGTEXT)
     set_capability("access", 0)
-    add_shortcut("torrent")
+    add_shortcut("torrent", "magnet")
     set_callbacks(Open, Close)
 vlc_module_end()
 
@@ -153,6 +166,7 @@ struct TorrentEntry
 {
     lt::torrent_handle handle;
     unsigned refs = 0; /* number of open accesses */
+    int num_files = 0;
     bool keep = true; /* keep the data on disk once the torrent is closed */
     std::map<lt::file_index_t, unsigned> open_files;
     std::map<lt::piece_index_t, PieceBuffer> cache;
@@ -267,9 +281,10 @@ void ReleaseSession(Session *s)
 }
 
 /* Downloads only the files that are currently open. */
-void UpdateFilePriorities(TorrentEntry &entry, int num_files)
+void UpdateFilePriorities(TorrentEntry &entry)
 {
-    std::vector<lt::download_priority_t> priorities(num_files, lt::dont_download);
+    std::vector<lt::download_priority_t> priorities(entry.num_files,
+                                                    lt::dont_download);
     for (const auto &pair : entry.open_files)
         priorities[static_cast<int>(pair.first)] = lt::default_priority;
     entry.handle.prioritize_files(priorities);
@@ -282,7 +297,9 @@ struct access_sys_t
     Session *session;
     std::shared_ptr<TorrentEntry> entry;
     lt::sha1_hash hash;
-    lt::file_index_t file;
+    bool directory = false; /* magnet playlist node (no file selected yet) */
+    std::string magnet;     /* original magnet MRL, to build subitem MRLs */
+    lt::file_index_t file{ -1 };
     int num_files;
     int64_t file_offset; /* offset of the file within the torrent payload */
     int64_t size;        /* size of the file */
@@ -488,58 +505,235 @@ static int SelectDefaultFile(const lt::file_storage &files)
     return best_media >= 0 ? best_media : best;
 }
 
+/* Extracts our "file=<index>" parameter from a magnet query string. */
+static long MagnetFileOption(const char *mrl)
+{
+    for (const char *p = strchr(mrl, '?'); p != nullptr; p = strchr(p, '&'))
+    {
+        p++;
+        if (strncmp(p, "file=", 5) != 0)
+            continue;
+        char *end;
+        const long val = strtol(p + 5, &end, 10);
+        if (end != p + 5 && (*end == '\0' || *end == '&') && val >= 0)
+            return val;
+    }
+    return -1;
+}
+
+/* Cache path for metadata fetched from a magnet link, so that playlist
+ * subitems and later replays do not have to fetch it from the swarm again. */
+static std::string MetadataCachePath(const lt::sha1_hash &hash)
+{
+    char *cache = config_GetUserDir(VLC_CACHE_DIR);
+    if (cache == nullptr)
+        return {};
+    std::string dir = std::string(cache) + "/torrents";
+    free(cache);
+    vlc_mkdir_parent(dir.c_str(), 0700);
+
+    char hex[41];
+    for (int i = 0; i < 20; i++)
+        snprintf(hex + 2 * i, 3, "%02x", (unsigned char)hash.data()[i]);
+    return dir + "/" + hex + ".torrent";
+}
+
+static void SaveMetadataCache(const std::string &path,
+                              const std::shared_ptr<const lt::torrent_info> &ti)
+{
+    if (path.empty())
+        return;
+    try
+    {
+        lt::add_torrent_params params;
+        params.ti = std::const_pointer_cast<lt::torrent_info>(ti);
+        const std::vector<char> buf = lt::write_torrent_file_buf(params, {});
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        f.write(buf.data(), buf.size());
+    }
+    catch (const std::exception &)
+    {
+        /* Best effort: the metadata can always be fetched again. */
+    }
+}
+
+/* Blocks until the swarm provides the torrent metadata (magnet links).
+ * Returns nullptr on error or interruption. */
+static std::shared_ptr<const lt::torrent_info>
+WaitMetadata(stream_t *access, const lt::torrent_handle &handle,
+             const std::string &cache_path)
+{
+    msg_Dbg(access, "waiting for torrent metadata from the swarm");
+    for (;;)
+    {
+        if (vlc_killed())
+            return nullptr;
+        std::shared_ptr<const lt::torrent_info> ti = handle.torrent_file();
+        if (ti)
+        {
+            SaveMetadataCache(cache_path, ti);
+            return ti;
+        }
+        const lt::torrent_status st = handle.status();
+        if (st.errc)
+        {
+            msg_Err(access, "torrent error: %s", st.errc.message().c_str());
+            return nullptr;
+        }
+        if (vlc_msleep_i11e(VLC_TICK_FROM_MS(100)) != 0)
+            return nullptr; /* interrupted */
+    }
+}
+
+/* Lists the media files of a magnet link as playlist subitems. */
+static int ReadDir(stream_t *access, input_item_node_t *node)
+{
+    auto *sys = static_cast<access_sys_t *>(access->p_sys);
+    const std::shared_ptr<const lt::torrent_info> ti =
+        sys->entry->handle.torrent_file();
+    if (!ti)
+        return VLC_EGENERIC;
+    const lt::file_storage &files = TorrentFiles(*ti);
+
+    bool has_media = false;
+    for (int i = 0; i < files.num_files(); i++)
+        if (IsTorrentMediaFile(files.file_path(lt::file_index_t(i)).c_str()))
+        {
+            has_media = true;
+            break;
+        }
+
+    for (int i = 0; i < files.num_files(); i++)
+    {
+        const std::string &file_path = files.file_path(lt::file_index_t(i));
+        if (has_media && !IsTorrentMediaFile(file_path.c_str()))
+            continue;
+
+        const std::string mrl = sys->magnet + "&file=" + std::to_string(i);
+        const size_t slash = file_path.find_last_of("/\\");
+        const char *name = slash == std::string::npos
+            ? file_path.c_str() : file_path.c_str() + slash + 1;
+
+        input_item_t *item =
+            input_item_NewExt(mrl.c_str(), name, INPUT_DURATION_UNSET,
+                              ITEM_TYPE_FILE, ITEM_NET);
+        if (item == nullptr)
+            continue;
+        input_item_node_AppendItem(node, item);
+        input_item_Release(item);
+    }
+    return VLC_SUCCESS;
+}
+
+static int DirControl(stream_t *access, int query, va_list args)
+{
+    if (query == STREAM_GET_TYPE)
+    {
+        *va_arg(args, int *) = ITEM_TYPE_PLAYLIST;
+        return VLC_SUCCESS;
+    }
+    return access_vaDirectoryControlHelper(access, query, args);
+}
+
+/* Undoes the torrent registration done by Open(). */
+static void ReleaseTorrent(access_sys_t *sys)
+{
+    Session &s = *sys->session;
+    std::lock_guard<std::mutex> lock(s.mutex);
+    TorrentEntry &entry = *sys->entry;
+
+    for (int p = sys->deadline_first; p < sys->deadline_last; p++)
+        entry.handle.reset_piece_deadline(lt::piece_index_t(p));
+
+    auto it = entry.open_files.find(sys->file);
+    if (it != entry.open_files.end() && --it->second == 0)
+        entry.open_files.erase(it);
+
+    if (--entry.refs == 0)
+    {
+        /* Delete the payload (including the part-file) unless the user
+         * asked to keep it for later reuse. */
+        s.session.remove_torrent(entry.handle,
+            entry.keep ? lt::remove_flags_t{}
+                       : lt::remove_flags_t(lt::session::delete_files));
+        s.torrents.erase(sys->hash);
+    }
+    else
+        UpdateFilePriorities(entry);
+}
+
 static int Open(vlc_object_t *obj)
 {
     auto *access = (stream_t *)obj;
-
-    /* Parse torrent://<path>?file=<index> */
-    vlc_url_t url;
-    if (vlc_UrlParse(&url, access->psz_url) != 0 || url.psz_path == nullptr
-        || url.psz_path[0] == '\0')
-    {
-        vlc_UrlClean(&url);
-        msg_Err(access, "invalid torrent MRL (expected "
-                "torrent://<path to .torrent>?file=<index>)");
-        return VLC_EGENERIC;
-    }
-
-    long file_idx = -1;
-    if (url.psz_option != nullptr)
-    {
-        const char *opt = url.psz_option;
-        if (strncmp(opt, "file=", 5) == 0)
-            opt += 5;
-        char *end;
-        const long val = strtol(opt, &end, 10);
-        if (end != opt && (*end == '\0' || *end == '&') && val >= 0)
-            file_idx = val;
-    }
-
-    /* vlc_UrlParse() keeps the path percent-encoded. */
-    char *path = vlc_uri_decode_duplicate(url.psz_path);
-    vlc_UrlClean(&url);
-    if (path == nullptr)
-        return VLC_EGENERIC;
+    const char *mrl = access->psz_url;
+    const bool is_magnet = strncasecmp(mrl, "magnet:", 7) == 0;
 
     lt::error_code ec;
-    lt::add_torrent_params params = lt::load_torrent_file(path, ec, {});
-    if (ec)
-        msg_Err(obj, "cannot load torrent file %s: %s", path, ec.message().c_str());
-    free(path);
-    if (ec)
-        return VLC_EGENERIC;
+    lt::add_torrent_params params;
+    long file_idx = -1;
+    std::string cache_path;
 
-    const lt::file_storage &files = TorrentFiles(*params.ti);
-    if (files.num_files() <= 0)
-        return VLC_EGENERIC;
-    if (file_idx < 0)
-        file_idx = SelectDefaultFile(files);
-    if (file_idx >= files.num_files())
+    if (is_magnet)
     {
-        msg_Err(obj, "torrent has no file #%ld", file_idx);
-        return VLC_EGENERIC;
+        file_idx = MagnetFileOption(mrl);
+        params = lt::parse_magnet_uri(mrl, ec);
+        if (ec)
+        {
+            msg_Err(obj, "invalid magnet link: %s", ec.message().c_str());
+            return VLC_EGENERIC;
+        }
+
+        /* Reuse cached metadata when available. */
+        cache_path = MetadataCachePath(params.info_hashes.get_best());
+        if (!cache_path.empty())
+        {
+            lt::error_code cec;
+            lt::add_torrent_params cached =
+                lt::load_torrent_file(cache_path, cec, {});
+            if (!cec && cached.ti
+                && cached.ti->info_hashes().get_best()
+                       == params.info_hashes.get_best())
+                params.ti = std::move(cached.ti);
+        }
     }
-    const lt::file_index_t file(static_cast<int>(file_idx));
+    else
+    {
+        /* Parse torrent://<path>?file=<index> */
+        vlc_url_t url;
+        if (vlc_UrlParse(&url, mrl) != 0 || url.psz_path == nullptr
+            || url.psz_path[0] == '\0')
+        {
+            vlc_UrlClean(&url);
+            msg_Err(obj, "invalid torrent MRL (expected "
+                    "torrent://<path to .torrent>?file=<index>)");
+            return VLC_EGENERIC;
+        }
+
+        if (url.psz_option != nullptr)
+        {
+            const char *opt = url.psz_option;
+            if (strncmp(opt, "file=", 5) == 0)
+                opt += 5;
+            char *end;
+            const long val = strtol(opt, &end, 10);
+            if (end != opt && (*end == '\0' || *end == '&') && val >= 0)
+                file_idx = val;
+        }
+
+        /* vlc_UrlParse() keeps the path percent-encoded. */
+        char *path = vlc_uri_decode_duplicate(url.psz_path);
+        vlc_UrlClean(&url);
+        if (path == nullptr)
+            return VLC_EGENERIC;
+
+        params = lt::load_torrent_file(path, ec, {});
+        if (ec)
+            msg_Err(obj, "cannot load torrent file %s: %s", path,
+                    ec.message().c_str());
+        free(path);
+        if (ec)
+            return VLC_EGENERIC;
+    }
 
     /* Download directory: option, else the user download directory. */
     char *opt_path = var_InheritString(access, "torrent-save-path");
@@ -575,20 +769,13 @@ static int Open(vlc_object_t *obj)
         return VLC_EGENERIC;
     }
 
-    sys->hash = params.ti->info_hashes().get_best();
-    sys->file = file;
-    sys->num_files = files.num_files();
-    sys->file_offset = files.file_offset(file);
-    sys->size = files.file_size(file);
-    sys->piece_length = files.piece_length();
-    sys->first_piece = static_cast<int>(sys->file_offset / sys->piece_length);
-    sys->last_piece = sys->size > 0
-        ? static_cast<int>((sys->file_offset + sys->size - 1) / sys->piece_length)
-        : sys->first_piece;
-    sys->readahead = std::clamp(
-        static_cast<int>(READAHEAD_BYTES / sys->piece_length),
-        READAHEAD_MIN, READAHEAD_MAX);
+    sys->hash = is_magnet ? params.info_hashes.get_best()
+                          : params.ti->info_hashes().get_best();
+    sys->directory = is_magnet && file_idx < 0;
+    if (is_magnet)
+        sys->magnet = mrl;
 
+    bool registered = false;
     {
         Session &s = *sys->session;
         std::lock_guard<std::mutex> lock(s.mutex);
@@ -602,7 +789,9 @@ static int Open(vlc_object_t *obj)
             if (ec)
             {
                 msg_Err(obj, "cannot add torrent: %s", ec.message().c_str());
-                goto error;
+                ReleaseSession(sys->session);
+                delete sys;
+                return VLC_EGENERIC;
             }
             sys->entry = std::make_shared<TorrentEntry>();
             sys->entry->handle = handle;
@@ -610,20 +799,78 @@ static int Open(vlc_object_t *obj)
         }
         sys->entry->refs++;
         sys->entry->keep = var_InheritBool(access, "torrent-keep-download");
-        sys->entry->open_files[file]++;
-        UpdateFilePriorities(*sys->entry, sys->num_files);
+        registered = true;
     }
 
-    msg_Dbg(obj, "streaming file \"%s\" (%" PRId64 " bytes) from torrent",
-            files.file_path(file).c_str(), sys->size);
+    /* Magnet links start without metadata: fetch it from the swarm. */
+    std::shared_ptr<const lt::torrent_info> ti;
+    if (is_magnet && !params.ti)
+        ti = WaitMetadata(access, sys->entry->handle, cache_path);
+    else
+        ti = is_magnet ? params.ti
+                       : std::const_pointer_cast<const lt::torrent_info>(params.ti);
+    if (!ti)
+        goto error;
 
-    access->p_sys = sys;
-    access->pf_read = Read;
-    access->pf_seek = Seek;
-    access->pf_control = Control;
-    return VLC_SUCCESS;
+    {
+        const lt::file_storage &files = TorrentFiles(*ti);
+        if (files.num_files() <= 0)
+            goto error;
+        sys->entry->num_files = files.num_files();
+        sys->num_files = files.num_files();
+
+        if (sys->directory)
+        {
+            /* Playlist node: list files, do not download any payload. */
+            std::lock_guard<std::mutex> lock(sys->session->mutex);
+            UpdateFilePriorities(*sys->entry);
+
+            access->p_sys = sys;
+            access->pf_readdir = ReadDir;
+            access->pf_control = DirControl;
+            return VLC_SUCCESS;
+        }
+
+        if (file_idx < 0)
+            file_idx = SelectDefaultFile(files);
+        if (file_idx >= files.num_files())
+        {
+            msg_Err(obj, "torrent has no file #%ld", file_idx);
+            goto error;
+        }
+        const lt::file_index_t file(static_cast<int>(file_idx));
+
+        sys->file = file;
+        sys->file_offset = files.file_offset(file);
+        sys->size = files.file_size(file);
+        sys->piece_length = files.piece_length();
+        sys->first_piece = static_cast<int>(sys->file_offset / sys->piece_length);
+        sys->last_piece = sys->size > 0
+            ? static_cast<int>((sys->file_offset + sys->size - 1) / sys->piece_length)
+            : sys->first_piece;
+        sys->readahead = std::clamp(
+            static_cast<int>(READAHEAD_BYTES / sys->piece_length),
+            READAHEAD_MIN, READAHEAD_MAX);
+
+        {
+            std::lock_guard<std::mutex> lock(sys->session->mutex);
+            sys->entry->open_files[file]++;
+            UpdateFilePriorities(*sys->entry);
+        }
+
+        msg_Dbg(obj, "streaming file \"%s\" (%" PRId64 " bytes) from torrent",
+                files.file_path(file).c_str(), sys->size);
+
+        access->p_sys = sys;
+        access->pf_read = Read;
+        access->pf_seek = Seek;
+        access->pf_control = Control;
+        return VLC_SUCCESS;
+    }
 
 error:
+    if (registered)
+        ReleaseTorrent(sys);
     ReleaseSession(sys->session);
     delete sys;
     return VLC_EGENERIC;
@@ -633,32 +880,8 @@ static void Close(vlc_object_t *obj)
 {
     auto *access = (stream_t *)obj;
     auto *sys = static_cast<access_sys_t *>(access->p_sys);
-    Session &s = *sys->session;
 
-    {
-        std::lock_guard<std::mutex> lock(s.mutex);
-        TorrentEntry &entry = *sys->entry;
-
-        for (int p = sys->deadline_first; p < sys->deadline_last; p++)
-            entry.handle.reset_piece_deadline(lt::piece_index_t(p));
-
-        auto it = entry.open_files.find(sys->file);
-        if (--it->second == 0)
-            entry.open_files.erase(it);
-
-        if (--entry.refs == 0)
-        {
-            /* Delete the payload (including the part-file) unless the user
-             * asked to keep it for later reuse. */
-            s.session.remove_torrent(entry.handle,
-                entry.keep ? lt::remove_flags_t{}
-                           : lt::remove_flags_t(lt::session::delete_files));
-            s.torrents.erase(sys->hash);
-        }
-        else
-            UpdateFilePriorities(entry, sys->num_files);
-    }
-
+    ReleaseTorrent(sys);
     ReleaseSession(sys->session);
     delete sys;
 }
