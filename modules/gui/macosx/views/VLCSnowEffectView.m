@@ -173,6 +173,13 @@
     return NO;
 }
 
+- (NSView *)hitTest:(__unused NSPoint)point
+{
+    // Purely decorative overlay: let every mouse event fall through to the
+    // library content beneath instead of swallowing clicks.
+    return nil;
+}
+
 // MARK: - MTKViewDelegate
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size

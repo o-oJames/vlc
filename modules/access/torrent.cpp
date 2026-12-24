@@ -437,8 +437,10 @@ lt::settings_pack ProxySettings(vlc_object_t *obj)
         return pack;
 
     pack.set_str(lt::settings_pack::proxy_hostname, host);
+    /* Port is a 16-bit field: cap an over-large user value at 65535. */
+    const int64_t port = var_InheritInteger(obj, "torrent-proxy-port");
     pack.set_int(lt::settings_pack::proxy_port,
-                 static_cast<int>(var_InheritInteger(obj, "torrent-proxy-port")));
+                 static_cast<int>(std::min<int64_t>(port, 65535)));
     pack.set_str(lt::settings_pack::proxy_username, user);
     pack.set_str(lt::settings_pack::proxy_password, pass);
     /* The download traffic itself always goes through the proxy. */

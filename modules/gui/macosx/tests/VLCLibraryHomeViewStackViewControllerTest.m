@@ -90,6 +90,14 @@
 - (void)restoreDefaults:(id)sender;
 @end
 
+// Decorative overlay that must never swallow clicks (mirrors the holiday
+// snow effect's hit-test passthrough).
+@interface VLCHomePassThroughOverlay : NSView
+@end
+@implementation VLCHomePassThroughOverlay
+- (NSView *)hitTest:(__unused NSPoint)point { return nil; }
+@end
+
 @interface VLCHomeStackTestMediaItem : NSObject
 @property int64_t libraryID;
 @property vlc_ml_media_type_t mediaType;
@@ -478,6 +486,28 @@ static VLCMediaLibraryMediaItem *VLCHomeStackMediaItem(int64_t libraryID,
     [controller restoreDefaults:nil];
     XCTAssertFalse([VLCLibraryHomeSection isSectionEnabled:VLCLibraryHomeSectionRecentlyWatched]);
     XCTAssertTrue([VLCLibraryHomeSection isSectionEnabled:VLCLibraryHomeSectionBrowse]);
+}
+
+- (void)testCustomizeButtonRemainsClickableUnderPassThroughOverlay
+{
+    [self layoutStack];
+    NSButton *button = nil;
+    for (NSView *sub in _controller.customizationView.subviews) {
+        if ([sub isKindOfClass:NSButton.class]) button = (NSButton *)sub;
+    }
+    XCTAssertNotNil(button);
+    NSPoint centerInWindow = [button convertPoint:NSMakePoint(NSMidX(button.bounds), NSMidY(button.bounds))
+                                           toView:nil];
+    XCTAssertEqual([_window.contentView hitTest:centerInWindow], button);
+
+    // A decorative overlay covering the page must not intercept the click.
+    VLCHomePassThroughOverlay * const overlay =
+        [[VLCHomePassThroughOverlay alloc] initWithFrame:_window.contentView.bounds];
+    overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    [_window.contentView addSubview:overlay];
+    [_window.contentView layoutSubtreeIfNeeded];
+    XCTAssertEqual([_window.contentView hitTest:centerInWindow], button);
+    [overlay removeFromSuperview];
 }
 
 @end

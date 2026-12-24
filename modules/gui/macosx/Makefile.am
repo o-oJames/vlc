@@ -418,6 +418,16 @@ libmacosx_plugin_la_SOURCES = \
 	gui/macosx/library/search-library/VLCLibrarySearchProvider.m \
 	gui/macosx/library/search-library/VLCLibrarySearchViewController.h \
 	gui/macosx/library/search-library/VLCLibrarySearchViewController.m \
+	gui/macosx/library/bt-search-library/VLCBTSearchResult.h \
+	gui/macosx/library/bt-search-library/VLCBTSearchResult.m \
+	gui/macosx/library/bt-search-library/VLCTorrentSearchProvider.h \
+	gui/macosx/library/bt-search-library/VLCTorrentSearchProvider.m \
+	gui/macosx/library/bt-search-library/VLCTorrentSearchProviders.h \
+	gui/macosx/library/bt-search-library/VLCTorrentSearchProviders.m \
+	gui/macosx/library/bt-search-library/VLCLibraryBTSearchDataSource.h \
+	gui/macosx/library/bt-search-library/VLCLibraryBTSearchDataSource.m \
+	gui/macosx/library/bt-search-library/VLCLibraryBTSearchViewController.h \
+	gui/macosx/library/bt-search-library/VLCLibraryBTSearchViewController.m \
 	gui/macosx/main/CompatibilityFixes.h \
 	gui/macosx/main/CompatibilityFixes.m \
 	gui/macosx/main/VLCApplication.h \

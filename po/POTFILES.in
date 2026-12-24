@@ -494,6 +494,9 @@ modules/gui/macosx/library/media-source/VLCMediaSourceCollectionViewItem.h
 modules/gui/macosx/library/media-source/VLCMediaSourceCollectionViewItem.m
 modules/gui/macosx/library/media-source/VLCMediaSourceDataSource.h
 modules/gui/macosx/library/media-source/VLCMediaSourceDataSource.m
+modules/gui/macosx/library/bt-search-library/VLCTorrentSearchProviders.m
+modules/gui/macosx/library/bt-search-library/VLCLibraryBTSearchDataSource.m
+modules/gui/macosx/library/bt-search-library/VLCLibraryBTSearchViewController.m
 modules/gui/macosx/library/media-source/VLCMediaSourceDeviceCollectionViewItem.h
 modules/gui/macosx/library/media-source/VLCMediaSourceDeviceCollectionViewItem.m
 modules/gui/macosx/library/media-source/VLCMediaSourceProvider.h

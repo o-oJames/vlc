@@ -19,6 +19,7 @@ VLCMacOSXTests_SOURCES = \
 	gui/macosx/tests/VLCCarouselViewTest.m \
 	gui/macosx/tests/VLCHexNumberFormatterTest.m \
 	gui/macosx/tests/NSStringHelpersTest.m \
+	gui/macosx/tests/VLCTorrentSearchProviderTest.m \
 	gui/macosx/tests/VLCLibraryDataTypesTest.m \
 	gui/macosx/tests/VLCLibraryDataTypesTestSupport.m \
 	gui/macosx/tests/VLCInputItemTest.m \
@@ -96,6 +97,9 @@ VLCMacOSXTests_SOURCES = \
 	gui/macosx/library/media-source/VLCMediaSourceTableViewSorting.m \
 	gui/macosx/library/VLCLibraryMarkUnplayedButton.m \
 	gui/macosx/library/search-library/VLCLibrarySearchProvider.m \
+	gui/macosx/library/bt-search-library/VLCBTSearchResult.m \
+	gui/macosx/library/bt-search-library/VLCTorrentSearchProvider.m \
+	gui/macosx/library/bt-search-library/VLCTorrentSearchProviders.m \
 	gui/macosx/library/VLCLibraryModel.m \
 	gui/macosx/library/VLCLibraryModelChangeDelegate.m \
 	gui/macosx/library/VLCLibraryTableCellView.m \
@@ -194,7 +198,8 @@ macosx_gui_xctest_shard_2 = \
 	VLCLibraryModelOverlapTest \
 	VLCLibraryHomeBrowseCardTest \
 	VLCLibraryModelSelectionTest \
-	VLCLibraryModelHistoryIntegrationTest
+	VLCLibraryModelHistoryIntegrationTest \
+	VLCTorrentSearchProviderTest
 
 macosx_gui_xctest_shard_3 = \
 	VLCLibraryModelEventsTest \

@@ -53,6 +53,8 @@
 
 #import "library/search-library/VLCLibrarySearchViewController.h"
 
+#import "library/bt-search-library/VLCLibraryBTSearchViewController.h"
+
 #import "library/video-library/VLCLibraryVideoViewController.h"
 
 #import <vlc_modules.h>
@@ -904,6 +906,48 @@ NSArray<NSString *> *defaultBookmarkedLocations()
 
 @end
 
+// MARK: - BT Search segment
+
+@interface VLCLibraryBTSearchSegment : VLCLibrarySegment
+@end
+
+@implementation VLCLibraryBTSearchSegment
+
+- (instancetype)init
+{
+    self = [super initWithSegmentType:VLCLibraryBTSearchSegmentType];
+    if (self) {
+        self.internalDisplayString = _NS("BT Search");
+        self.internalSearchFieldPlaceholder = _NS("Search torrents");
+        if (@available(macOS 11.0, *)) {
+            self.internalDisplayImage =
+                [NSImage imageWithSystemSymbolName:@"magnifyingglass"
+                          accessibilityDescription:@"BT Search icon"];
+        } else {
+            self.internalDisplayImage = [NSImage imageNamed:NSImageNameTouchBarSearchTemplate];
+        }
+        self.internalMediaLibraryRequired = NO;
+        self.internalLibraryViewControllerClass = VLCLibraryBTSearchViewController.class;
+        self.internalLibraryViewControllerCreator = ^{
+            return [[VLCLibraryBTSearchViewController alloc] initWithLibraryWindow:VLCMain.sharedInstance.libraryWindow];
+        };
+        self.internalLibraryViewPresenter = ^(VLCLibraryAbstractSegmentViewController * const controller) {
+            [(VLCLibraryBTSearchViewController *)controller presentBTSearchView];
+        };
+        self.internalSaveViewModePreference = ^(const NSInteger viewMode) {
+            VLCLibraryWindowPersistentPreferences.sharedInstance.btSearchLibraryViewMode = viewMode;
+        };
+        self.internalGetViewModePreference = ^{
+            return VLCLibraryWindowPersistentPreferences.sharedInstance.btSearchLibraryViewMode;
+        };
+        self.internalToolbarDisplayFlags = 0;
+    }
+    return self;
+}
+
+@end
+
+
 // MARK: - VLCLibrarySegment
 
 @implementation VLCLibrarySegment
@@ -929,6 +973,7 @@ NSArray<NSString *> *defaultBookmarkedLocations()
         [[VLCLibraryHeaderSegment alloc] initWithDisplayString:_NS("Explore")],
         [[VLCLibraryBrowseSegment alloc] init],
         [[VLCLibraryStreamsSegment alloc] init],
+        [[VLCLibraryBTSearchSegment alloc] init],
     ]];
 
     return segments.copy;
@@ -971,6 +1016,8 @@ NSArray<NSString *> *defaultBookmarkedLocations()
             return [[VLCLibraryBrowseSegment alloc] init];
         case VLCLibraryStreamsSegmentType:
             return [[VLCLibraryStreamsSegment alloc] init];
+        case VLCLibraryBTSearchSegmentType:
+            return [[VLCLibraryBTSearchSegment alloc] init];
         default:
             return nil;
     }

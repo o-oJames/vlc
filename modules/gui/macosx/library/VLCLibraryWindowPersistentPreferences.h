@@ -46,6 +46,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readwrite, nonatomic) VLCLibraryViewModeSegment browseLibraryViewMode;
 @property (readwrite, nonatomic) VLCLibraryViewModeSegment streamLibraryViewMode;
 @property (readwrite, nonatomic) VLCLibraryViewModeSegment searchLibraryViewMode;
+@property (readwrite, nonatomic) VLCLibraryViewModeSegment btSearchLibraryViewMode;
 
 @end
 
