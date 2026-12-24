@@ -78,6 +78,10 @@ stream_t *vlc_stream_FilterNew( stream_t *p_source,
             s->psz_filepath = strdup( p_source->psz_filepath );
     }
     s->s = p_source;
+    /* Inherit the background-open flags so a filtered stream still knows it is
+     * preparsing/thumbnailing (e.g. to stay memory-only). */
+    s->b_preparsing = p_source->b_preparsing;
+    s->b_thumbnailing = p_source->b_thumbnailing;
 
     /* */
     priv->module = module_need(s, "stream_filter", psz_stream_filter, true);

@@ -89,6 +89,12 @@ public:
                  { handler(lt::disk_buffer_holder(), InvalidStorage()); });
             return;
         }
+        if (r.start < 0 || r.length <= 0 || r.length > lt::default_block_size)
+        {
+            Post([handler = std::move(handler)]() mutable
+                 { handler(lt::disk_buffer_holder(), InvalidStorage()); });
+            return;
+        }
         char *buf = new char[lt::default_block_size];
         CopyOut(*st, r.piece, r.start, r.length, buf);
         lt::disk_buffer_holder holder(alloc_, buf);
@@ -104,6 +110,12 @@ public:
     {
         Storage *st = Find(storage);
         if (st == nullptr)
+        {
+            Post([handler = std::move(handler)]() mutable
+                 { handler(InvalidStorage()); });
+            return false;
+        }
+        if (r.start < 0 || r.length <= 0 || r.length > lt::default_block_size)
         {
             Post([handler = std::move(handler)]() mutable
                  { handler(InvalidStorage()); });
@@ -134,7 +146,10 @@ public:
         lt::sha1_hash hash;
         if (flags & lt::disk_interface::v1_hash)
             hash = lt::hasher(data.data(), piece_size).final();
-        for (int i = 0; i < static_cast<int>(v2.size()); i++)
+        const int blocks = (piece_size + lt::default_block_size - 1)
+                         / lt::default_block_size;
+        const int nblocks = std::min(static_cast<int>(v2.size()), blocks);
+        for (int i = 0; i < nblocks; i++)
         {
             const int offset = i * lt::default_block_size;
             const int len = std::min(lt::default_block_size, piece_size - offset);
@@ -157,6 +172,12 @@ public:
             return;
         }
         const int piece_size = st->files->piece_size(piece);
+        if (offset < 0 || offset >= piece_size)
+        {
+            Post([handler = std::move(handler), piece]() mutable
+                 { handler(piece, lt::sha256_hash(), InvalidStorage()); });
+            return;
+        }
         const int len = std::min(lt::default_block_size, piece_size - offset);
         std::vector<char> data(len);
         CopyOut(*st, piece, offset, len, data.data());

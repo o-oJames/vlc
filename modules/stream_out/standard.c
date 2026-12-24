@@ -149,8 +149,16 @@ static int Send( sout_stream_t *p_stream, void *id, block_t *p_buffer )
         vlc_tick_t i_pts = p_block->i_pts;
         if( i_pts == VLC_TICK_INVALID )
             i_pts = p_block->i_dts;
-        if( i_pts != VLC_TICK_INVALID && i_pts > p_sys->i_max_pts )
-            p_sys->i_max_pts = i_pts;
+        if( i_pts != VLC_TICK_INVALID )
+        {
+            /* The reusable prefix runs to the END of the last frame, not its
+             * start, so the cache-first switch does not repeat a frame. */
+            vlc_tick_t i_end = i_pts;
+            if( p_block->i_length > 0 )
+                i_end += p_block->i_length;
+            if( i_end > p_sys->i_max_pts )
+                p_sys->i_max_pts = i_end;
+        }
     }
 
     return sout_MuxSendBuffer( p_sys->p_mux, (sout_input_t*)id, p_buffer );

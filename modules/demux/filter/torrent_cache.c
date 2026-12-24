@@ -44,6 +44,8 @@ typedef struct
     es_out_t cache_out;      /* proxy ES output boosting cache ES priority */
     char *psz_cache_uri;     /* cache file URI, kept to reopen on backward seek */
     vlc_tick_t i_cache_end;  /* reusable cached prefix duration */
+    vlc_tick_t i_cache_time; /* last position actually demuxed from the cache */
+    es_out_id_t *cache_es[ES_CATEGORY_COUNT]; /* cache ES per category */
     bool b_cache_phase;
 } demux_sys_t;
 
@@ -58,13 +60,31 @@ static es_out_id_t *CacheEsAdd(es_out_t *out, input_source_t *in,
                                const es_format_t *fmt)
 {
     demux_sys_t *sys = container_of(out, demux_sys_t, cache_out);
-    es_format_t boosted;
-    if (es_format_Copy(&boosted, fmt) != VLC_SUCCESS)
-        return NULL;
-    if (boosted.i_priority < ES_PRIORITY_SELECTABLE_MIN + 1)
-        boosted.i_priority = ES_PRIORITY_SELECTABLE_MIN + 1;
-    es_out_id_t *id = sys->p_out->cbs->add(sys->p_out, in, &boosted);
-    es_format_Clean(&boosted);
+    es_out_id_t *id;
+    if (fmt->i_priority >= ES_PRIORITY_SELECTABLE_MIN + 1)
+    {
+        /* Already high enough: no need to copy/boost. */
+        id = sys->p_out->cbs->add(sys->p_out, in, fmt);
+    }
+    else
+    {
+        es_format_t boosted;
+        if (es_format_Copy(&boosted, fmt) != VLC_SUCCESS)
+        {
+            /* Out of memory: still add the stream, just unboosted, rather than
+             * dropping it (a NULL id would break demuxers that use it). */
+            id = sys->p_out->cbs->add(sys->p_out, in, fmt);
+        }
+        else
+        {
+            boosted.i_priority = ES_PRIORITY_SELECTABLE_MIN + 1;
+            id = sys->p_out->cbs->add(sys->p_out, in, &boosted);
+            es_format_Clean(&boosted);
+        }
+    }
+    if (id != NULL && fmt->i_cat >= 0 && fmt->i_cat < ES_CATEGORY_COUNT
+        && sys->cache_es[fmt->i_cat] == NULL)
+        sys->cache_es[fmt->i_cat] = id;
     return id;
 }
 
@@ -77,6 +97,9 @@ static int CacheEsSend(es_out_t *out, es_out_id_t *id, block_t *block)
 static void CacheEsDel(es_out_t *out, es_out_id_t *id)
 {
     demux_sys_t *sys = container_of(out, demux_sys_t, cache_out);
+    for (int c = 0; c < ES_CATEGORY_COUNT; c++)
+        if (sys->cache_es[c] == id)
+            sys->cache_es[c] = NULL;
     sys->p_out->cbs->del(sys->p_out, id);
 }
 
@@ -116,6 +139,7 @@ static int OpenCacheDemux(demux_t *p_demux)
         return VLC_EGENERIC;
     }
     sys->b_cache_phase = true;
+    sys->i_cache_time = VLC_TICK_INVALID;
     return VLC_SUCCESS;
 }
 
@@ -153,10 +177,11 @@ static void SwitchToOriginal(demux_t *p_demux)
 
     msg_Dbg(p_demux, "torrent cache prefix finished, switching to original");
 
-    /* Switch at the cache's actual current time rather than the recorded prefix
-     * length: an interrupted cache can hold less than the index claims, and
-     * seeking the original past the real cached end would skip content. */
-    vlc_tick_t i_switch = p_sys->i_cache_end;
+    /* Switch at the last position actually demuxed from the cache. An
+     * interrupted cache can hold less than the index claims, and GET_TIME at
+     * EOF may be invalid, so prefer the tracked playback position over the
+     * recorded prefix length (which would skip content). */
+    vlc_tick_t i_switch = p_sys->i_cache_time;
     if (p_sys->p_cache != NULL)
     {
         vlc_tick_t i_time;
@@ -167,6 +192,8 @@ static void SwitchToOriginal(demux_t *p_demux)
         demux_Delete(p_sys->p_cache);
         p_sys->p_cache = NULL;
     }
+    if (i_switch == VLC_TICK_INVALID)
+        i_switch = p_sys->i_cache_end;
 
     es_out_Control(p_sys->p_out, ES_OUT_RESET_PCR);
     demux_Control(p_sys->p_original, DEMUX_SET_TIME, i_switch, true);
@@ -190,10 +217,14 @@ static int Demux(demux_t *p_demux)
 
         vlc_tick_t i_time;
         if (demux_Control(p_sys->p_cache, DEMUX_GET_TIME, &i_time) == VLC_SUCCESS
-            && i_time >= p_sys->i_cache_end)
+            && i_time != VLC_TICK_INVALID)
         {
-            SwitchToOriginal(p_demux);
-            return demux_Demux(p_sys->p_original);
+            p_sys->i_cache_time = i_time;
+            if (i_time >= p_sys->i_cache_end)
+            {
+                SwitchToOriginal(p_demux);
+                return demux_Demux(p_sys->p_original);
+            }
         }
         return VLC_DEMUXER_SUCCESS;
     }
@@ -214,14 +245,10 @@ static int Control(demux_t *p_demux, int i_query, va_list args)
         case DEMUX_GET_LENGTH:
         {
             vlc_tick_t *pi_len = va_arg(args, vlc_tick_t *);
-            if (demux_Control(p_sys->p_original, DEMUX_GET_LENGTH, pi_len)
-                    == VLC_SUCCESS)
-                return VLC_SUCCESS;
-            if (p_sys->p_cache != NULL
-                && demux_Control(p_sys->p_cache, DEMUX_GET_LENGTH, pi_len)
-                    == VLC_SUCCESS)
-                return VLC_SUCCESS;
-            return VLC_EGENERIC;
+            /* The total duration is the original's. The partial cache only
+             * covers a prefix, so reporting its length would shrink the seek
+             * bar; report unknown instead. */
+            return demux_Control(p_sys->p_original, DEMUX_GET_LENGTH, pi_len);
         }
 
         case DEMUX_GET_TIME:
@@ -251,14 +278,23 @@ static int Control(demux_t *p_demux, int i_query, va_list args)
                 /* Seek back into the cached prefix: reopen the cache demuxer if
                  * a previous switch closed it, so the prefix plays from disk
                  * again instead of re-downloading from the torrent. */
-                if (p_sys->p_cache == NULL
-                    && OpenCacheDemux(p_demux) != VLC_SUCCESS)
+                const bool reopen = p_sys->p_cache == NULL;
+                if (reopen && OpenCacheDemux(p_demux) != VLC_SUCCESS)
                     return VLC_EGENERIC;
                 if (demux_Control(p_sys->p_cache, DEMUX_SET_TIME,
                                   i_time, b_precise) != VLC_SUCCESS)
                     return VLC_EGENERIC;
                 p_sys->b_cache_phase = true;
                 es_out_Control(p_sys->p_out, ES_OUT_RESET_PCR);
+                if (reopen)
+                {
+                    /* Force the reopened cache streams to win selection even if
+                     * an original stream was explicitly selected by the user. */
+                    for (int c = 0; c < ES_CATEGORY_COUNT; c++)
+                        if (p_sys->cache_es[c] != NULL)
+                            es_out_Control(p_sys->p_out, ES_OUT_SET_ES,
+                                           p_sys->cache_es[c]);
+                }
                 /* Prefetch the original from the point where the cache ends so
                  * the switch is ready when the cached prefix runs out. */
                 demux_Control(p_sys->p_original, DEMUX_SET_TIME,

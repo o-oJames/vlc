@@ -362,7 +362,9 @@ struct TorrentEntry
     unsigned refs = 0; /* number of open accesses */
     int num_files = 0;
     unsigned keep_refs = 0; /* open accesses that want to keep the data on disk */
+    unsigned paused_refs = 0; /* open accesses that paused playback */
     std::map<lt::file_index_t, unsigned> open_files;
+    std::map<int, unsigned> deadline_users; /* per-piece deadline refcount */
     std::map<lt::piece_index_t, PieceBuffer> cache;
     std::set<lt::piece_index_t> pending; /* read_piece() requests in flight */
     std::set<int> prefetch; /* background-prefetched pieces (next file) */
@@ -587,6 +589,9 @@ struct Session
             const lt::sha1_hash hash = it->first;
             if (!memory && entry.keep_refs > 0)
             {
+                /* Flush the write cache first so the resume bitfield does not
+                 * reference pieces that are still only in RAM. */
+                entry.handle.flush_cache();
                 entry.handle.save_resume_data();
                 dying[hash] = now;
                 session.remove_torrent(entry.handle, lt::remove_flags_t{});
@@ -638,6 +643,10 @@ struct Session
                     if (it == torrents.end())
                         continue;
                     TorrentEntry &entry = *it->second;
+                    /* Ignore stale/duplicate alerts for pieces we no longer
+                     * await, so an evicted piece is not re-inserted. */
+                    if (entry.pending.erase(rpa->piece) == 0)
+                        continue;
                     PieceBuffer buf;
                     if (rpa->error || rpa->buffer.get() == nullptr)
                         buf.error = true;
@@ -645,7 +654,6 @@ struct Session
                         buf.data.assign(rpa->buffer.get(),
                                         rpa->buffer.get() + rpa->size);
                     entry.cache[rpa->piece] = std::move(buf);
-                    entry.pending.erase(rpa->piece);
                 }
                 else if (lt::save_resume_data_alert *sra =
                              lt::alert_cast<lt::save_resume_data_alert>(a))
@@ -719,23 +727,47 @@ void ReleaseSession(Session *s)
  * each open file at low priority so it is ready when the playlist reaches it. */
 void UpdateFilePriorities(TorrentEntry &entry)
 {
-    std::vector<lt::download_priority_t> priorities(entry.num_files,
+    /* Derive the file count from the torrent metadata rather than a cached
+     * value: a concurrent open may not have published num_files yet, and
+     * prioritize_files() needs a vector sized to the real file count. With no
+     * metadata there is nothing to prioritize (the call would be a no-op). */
+    const std::shared_ptr<const lt::torrent_info> ti = entry.handle.torrent_file();
+    if (!ti)
+        return;
+    const lt::file_storage &files = TorrentFiles(*ti);
+    const int num_files = files.num_files();
+    std::vector<lt::download_priority_t> priorities(num_files,
                                                     lt::dont_download);
     for (const auto &pair : entry.open_files)
-        priorities[static_cast<int>(pair.first)] = lt::default_priority;
-
-    const std::shared_ptr<const lt::torrent_info> ti = entry.handle.torrent_file();
-    if (ti)
     {
-        const lt::file_storage &files = TorrentFiles(*ti);
-        for (const auto &pair : entry.open_files)
-        {
-            const int next = NextMediaFile(files, static_cast<int>(pair.first));
-            if (next >= 0 && priorities[next] == lt::dont_download)
-                priorities[next] = lt::low_priority;
-        }
+        const int idx = static_cast<int>(pair.first);
+        if (idx >= 0 && idx < num_files)
+            priorities[idx] = lt::default_priority;
+    }
+    for (const auto &pair : entry.open_files)
+    {
+        const int next = NextMediaFile(files, static_cast<int>(pair.first));
+        if (next >= 0 && priorities[next] == lt::dont_download)
+            priorities[next] = lt::low_priority;
     }
     entry.handle.prioritize_files(priorities);
+}
+
+/* Pause the shared torrent only while every open access has paused playback;
+ * otherwise keep it active. Call with the session mutex held. */
+void UpdatePauseState(TorrentEntry &entry)
+{
+    if (entry.refs > 0 && entry.paused_refs >= entry.refs)
+    {
+        /* Drop auto-management so the queue cannot resume it. */
+        entry.handle.unset_flags(lt::torrent_flags::auto_managed);
+        entry.handle.pause();
+    }
+    else
+    {
+        entry.handle.set_flags(lt::torrent_flags::auto_managed);
+        entry.handle.resume();
+    }
 }
 
 } // anonymous namespace
@@ -755,13 +787,14 @@ struct access_sys_t
     long requested_file = -1; /* magnet file= selection, for single-item nodes */
     stream_t *cache_stream = nullptr; /* delegated file stream on cache hit */
     lt::file_index_t file{ -1 };
-    int num_files;
-    int64_t file_offset; /* offset of the file within the torrent payload */
-    int64_t size;        /* size of the file */
+    bool paused = false; /* this access paused playback */
+    int num_files = 0;
+    int64_t file_offset = 0; /* offset of the file within the torrent payload */
+    int64_t size = 0;        /* size of the file */
     int64_t offset = 0;  /* read position within the file */
-    int piece_length;
-    int first_piece, last_piece; /* inclusive range of pieces covering the file */
-    int readahead;
+    int piece_length = 0;
+    int first_piece = 0, last_piece = 0; /* inclusive range of pieces covering the file */
+    int readahead = 0;
     int deadline_first = 0, deadline_last = 0; /* half-open piece window */
     int tail_first = 0, tail_last = 0; /* half-open tail prefetch window */
     vlc_tick_t last_publish = 0; /* last input-item state publication */
@@ -874,6 +907,29 @@ static void PublishState(stream_t *access, access_sys_t *sys, bool force)
 /*****************************************************************************
  * Piece fetching
  *****************************************************************************/
+/* Piece deadlines are shared by every access reading the torrent. Reference-
+ * count them so one access moving its read window or closing does not cancel
+ * pieces another access (or the tail/prefetch) still needs. Call with the
+ * session mutex held. */
+static void AddDeadline(TorrentEntry &entry, int piece, int ms)
+{
+    unsigned &users = entry.deadline_users[piece];
+    if (users++ == 0)
+        entry.handle.set_piece_deadline(lt::piece_index_t(piece), ms);
+}
+
+static void DropDeadline(TorrentEntry &entry, int piece)
+{
+    auto it = entry.deadline_users.find(piece);
+    if (it == entry.deadline_users.end())
+        return;
+    if (--it->second == 0)
+    {
+        entry.handle.reset_piece_deadline(lt::piece_index_t(piece));
+        entry.deadline_users.erase(it);
+    }
+}
+
 /* Sets deadlines on [cur, cur + readahead) so that libtorrent downloads the
  * pieces we are about to read first. Called with the session mutex held. */
 static void UpdateDeadlines(access_sys_t *sys, int cur)
@@ -884,14 +940,16 @@ static void UpdateDeadlines(access_sys_t *sys, int cur)
         return;
 
     TorrentEntry &entry = *sys->entry;
-    const lt::torrent_handle &handle = entry.handle;
     for (int p = sys->deadline_first; p < sys->deadline_last; p++)
-        if ((p < first || p >= last)
-            && (p < sys->tail_first || p >= sys->tail_last)
-            && entry.prefetch.count(p) == 0)
-            handle.reset_piece_deadline(lt::piece_index_t(p));
+        if (p < first || p >= last)
+            DropDeadline(entry, p);
     for (int p = first; p < last; p++)
-        handle.set_piece_deadline(lt::piece_index_t(p), (p - cur) * 100);
+    {
+        if (p < sys->deadline_first || p >= sys->deadline_last)
+            AddDeadline(entry, p, (p - cur) * 100);
+        else
+            entry.handle.set_piece_deadline(lt::piece_index_t(p), (p - cur) * 100);
+    }
     sys->deadline_first = first;
     sys->deadline_last = last;
 }
@@ -963,6 +1021,10 @@ static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
         s.cond.wait_for(lock, std::chrono::milliseconds(100));
         s.ReportProxyError(VLC_OBJECT(access));
 
+        /* Drop the global mutex across the blocking status() round-trip and the
+         * input-item updates: holding it here stalls the alert thread and every
+         * other access, and nests the input-item lock under the session lock. */
+        lock.unlock();
         const lt::torrent_status st = entry.handle.status();
         if (st.errc)
         {
@@ -972,6 +1034,7 @@ static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
 
         /* Keep the playlist percentage and seek-bar map fresh while waiting. */
         PublishState(access, sys, false);
+        lock.lock();
     }
 }
 
@@ -1050,21 +1113,17 @@ static int Control(stream_t *access, int query, va_list args)
         {
             const bool pause = va_arg(args, int) != 0;
             std::lock_guard<std::mutex> lock(sys->session->mutex);
-            /* Only pause the torrent if no other access is using it. */
-            if (sys->entry->refs == 1)
+            TorrentEntry &entry = *sys->entry;
+            if (pause != sys->paused)
             {
+                sys->paused = pause;
                 if (pause)
-                {
-                    /* Drop auto-management so the queue cannot resume it. */
-                    sys->entry->handle.unset_flags(lt::torrent_flags::auto_managed);
-                    sys->entry->handle.pause();
-                }
-                else
-                {
-                    sys->entry->handle.set_flags(lt::torrent_flags::auto_managed);
-                    sys->entry->handle.resume();
-                }
+                    entry.paused_refs++;
+                else if (entry.paused_refs > 0)
+                    entry.paused_refs--;
             }
+            /* Pause the shared torrent only when every open access is paused. */
+            UpdatePauseState(entry);
             break;
         }
         default:
@@ -1098,7 +1157,7 @@ static std::string NormalizeMagnetMRL(const char *mrl)
     std::string s(mrl);
     for (size_t i = 0; i < 7 && i < s.size(); i++)
         s[i] = static_cast<char>(vlc_ascii_tolower(static_cast<unsigned char>(s[i])));
-    if (s.compare(7, 2, "//") == 0)
+    if (s.size() >= 9 && s.compare(7, 2, "//") == 0)
         s.erase(7, 2);
     return s;
 }
@@ -1110,6 +1169,8 @@ static long MagnetFileOption(const char *mrl)
     {
         p++;
         if (strncmp(p, "file=", 5) != 0)
+            continue;
+        if (p[5] < '0' || p[5] > '9') /* digits only: no sign/whitespace */
             continue;
         char *end;
         const long val = strtol(p + 5, &end, 10);
@@ -1177,12 +1238,17 @@ static int ReadDir(stream_t *access, input_item_node_t *node)
             break;
         }
 
+    /* An out-of-range file= selection falls back to listing the media files
+     * instead of producing an empty node. */
+    const long want = (sys->requested_file >= 0
+                       && sys->requested_file < files.num_files())
+        ? sys->requested_file : -1;
     for (int i = 0; i < files.num_files(); i++)
     {
-        if (sys->requested_file >= 0 && i != sys->requested_file)
+        if (want >= 0 && i != want)
             continue;
         const std::string &file_path = files.file_path(lt::file_index_t(i));
-        if (sys->requested_file < 0 && has_media
+        if (want < 0 && has_media
             && !IsTorrentMediaFile(file_path.c_str()))
             continue;
 
@@ -1226,7 +1292,8 @@ static int ReadDir(stream_t *access, input_item_node_t *node)
         if (item == nullptr)
             continue;
 
-        input_item_CopyOptions(item, access->p_input_item);
+        if (access->p_input_item != nullptr)
+            input_item_CopyOptions(item, access->p_input_item);
         if (height > 0 && !cache_complete)
         {
             const std::string res_opt =
@@ -1282,11 +1349,9 @@ static void ReleaseTorrent(access_sys_t *sys)
     TorrentEntry &entry = *sys->entry;
 
     for (int p = sys->deadline_first; p < sys->deadline_last; p++)
-        if (entry.prefetch.count(p) == 0)
-            entry.handle.reset_piece_deadline(lt::piece_index_t(p));
+        DropDeadline(entry, p);
     for (int p = sys->tail_first; p < sys->tail_last; p++)
-        if (entry.prefetch.count(p) == 0)
-            entry.handle.reset_piece_deadline(lt::piece_index_t(p));
+        DropDeadline(entry, p);
 
     auto it = entry.open_files.find(sys->file);
     if (it != entry.open_files.end() && --it->second == 0)
@@ -1294,16 +1359,20 @@ static void ReleaseTorrent(access_sys_t *sys)
 
     if (sys->keep_vote && entry.keep_refs > 0)
         entry.keep_refs--;
+    if (sys->paused && entry.paused_refs > 0)
+        entry.paused_refs--;
 
     if (--entry.refs == 0)
     {
         /* Stop downloading and let the torrent linger before it is discarded
          * (with resume data saved) by the alert thread. */
         for (int p : entry.prefetch)
-            entry.handle.reset_piece_deadline(lt::piece_index_t(p));
+            DropDeadline(entry, p);
         entry.prefetch.clear();
         entry.idle_since = std::chrono::steady_clock::now();
     }
+    else
+        UpdatePauseState(entry);
     UpdateFilePriorities(entry);
 }
 
@@ -1331,17 +1400,16 @@ static void PrefetchNextFile(access_sys_t *sys, const lt::file_storage &files,
     const int tail_first = std::max(first, last + 1 - tail_count);
 
     TorrentEntry &entry = *sys->entry;
-    const lt::torrent_handle &handle = entry.handle;
     int i = 0;
     for (int p = first; p < std::min(first + head_count, last + 1); p++, i++)
     {
-        handle.set_piece_deadline(lt::piece_index_t(p), 2000 + i * 150);
+        AddDeadline(entry, p, 2000 + i * 150);
         entry.prefetch.insert(p);
     }
     i = 0;
     for (int p = tail_first; p <= last; p++, i++)
     {
-        handle.set_piece_deadline(lt::piece_index_t(p), 3000 + i * 150);
+        AddDeadline(entry, p, 3000 + i * 150);
         entry.prefetch.insert(p);
     }
 }
@@ -1415,10 +1483,13 @@ static int Open(vlc_object_t *obj)
             const char *opt = url.psz_option;
             if (strncmp(opt, "file=", 5) == 0)
                 opt += 5;
-            char *end;
-            const long val = strtol(opt, &end, 10);
-            if (end != opt && (*end == '\0' || *end == '&') && val >= 0)
-                file_idx = val;
+            if (*opt >= '0' && *opt <= '9') /* digits only: no sign/whitespace */
+            {
+                char *end;
+                const long val = strtol(opt, &end, 10);
+                if (end != opt && (*end == '\0' || *end == '&') && val >= 0)
+                    file_idx = val;
+            }
         }
 
         /* vlc_UrlParse() keeps the path percent-encoded. */
@@ -1590,7 +1661,10 @@ static int Open(vlc_object_t *obj)
         const lt::file_storage &files = TorrentFiles(*ti);
         if (files.num_files() <= 0)
             goto error;
-        sys->entry->num_files = files.num_files();
+        {
+            std::lock_guard<std::mutex> lock(sys->session->mutex);
+            sys->entry->num_files = files.num_files();
+        }
         sys->num_files = files.num_files();
 
         if (sys->directory)
@@ -1685,10 +1759,8 @@ static int Open(vlc_object_t *obj)
              * read: the head window for playback, plus the file tail (at a
              * lower urgency) for container indexes. */
             UpdateDeadlines(sys, sys->first_piece);
-            const lt::torrent_handle &handle = sys->entry->handle;
             for (int p = sys->tail_first; p < sys->tail_last; p++)
-                handle.set_piece_deadline(lt::piece_index_t(p),
-                                          1000 + (p - sys->tail_first) * 200);
+                AddDeadline(*sys->entry, p, 1000 + (p - sys->tail_first) * 200);
 
             /* Pre-load the next media file in the background (not when only
              * caching the current file at a reduced resolution). */

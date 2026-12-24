@@ -763,6 +763,9 @@ static demux_t *demux_FilterNew( demux_t *p_next, const char *p_name )
 
     priv = vlc_stream_Private(p_demux);
     p_demux->s            = p_next;
+    /* Inherit the background-open flags from the underlying demuxer. */
+    p_demux->b_preparsing   = p_next->b_preparsing;
+    p_demux->b_thumbnailing = p_next->b_thumbnailing;
     p_demux->p_input_item = NULL;
     p_demux->p_sys        = NULL;
     p_demux->psz_name     = NULL;

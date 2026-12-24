@@ -594,7 +594,18 @@ int transcode_video_process( sout_stream_t *p_stream, sout_stream_id_sys_t *id,
      * created once a few frames have been passed to the decoder.
      */
     if( id->encoder == NULL )
+    {
+        /* No encoder opened (decoder format not updated yet): nothing to
+         * encode or drain, but still flush any pending output and propagate
+         * end-of-sequence so a clean finish is not silently lost. */
+        vlc_fifo_Lock( id->output_fifo );
+        vlc_frame_t *pendings = vlc_fifo_DequeueAllUnlocked( id->output_fifo );
+        vlc_fifo_Unlock( id->output_fifo );
+        block_ChainAppend( out, pendings );
+        if( b_eos )
+            tag_last_block_with_flag( out, BLOCK_FLAG_END_OF_SEQUENCE );
         return VLC_SUCCESS;
+    }
 
     /* drained blocks must be appended after already output (pending)
      * blocks. */
