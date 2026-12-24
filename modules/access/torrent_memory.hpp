@@ -41,6 +41,7 @@
 
 #include <boost/asio/post.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -63,10 +64,10 @@ public:
         auto st = std::make_unique<Storage>();
         st->owner = owner; /* keeps p.files alive */
         st->files = &p.files;
-        st->data.resize(p.files.num_files());
-        for (int i = 0; i < p.files.num_files(); i++)
-            st->data[i].resize(static_cast<size_t>(
-                p.files.file_size(lt::file_index_t(i))));
+        /* Pieces are allocated lazily on first write (see CopyIn) so memory
+         * usage stays proportional to the data actually downloaded, not to the
+         * combined size of every file in the torrent (which could be huge and
+         * include files that are never played). */
         storage_.emplace(idx, std::move(st));
         return lt::storage_holder(idx, *this);
     }
@@ -209,8 +210,7 @@ public:
     {
         Storage *st = Find(storage);
         if (st != nullptr)
-            for (auto &file : st->data)
-                file.clear(); /* release the RAM */
+            st->pieces.clear(); /* release the RAM */
         Post([handler = std::move(handler)]() mutable
              { handler(lt::storage_error()); });
     }
@@ -247,7 +247,7 @@ private:
     {
         std::shared_ptr<void> owner;
         lt::file_storage const *files;
-        std::vector<std::vector<char>> data;
+        std::map<lt::piece_index_t, std::vector<char>> pieces;
     };
 
     /* Buffers handed out by async_read() are freed here. */
@@ -278,30 +278,38 @@ private:
 
     template<typename F> void Post(F &&f) { boost::asio::post(ios_, std::forward<F>(f)); }
 
-    /* Copies a byte range of a piece out of (or into) the file buffers. */
+    /* Copies a byte range of a piece out of (or into) the per-piece buffers.
+     * A piece that has not been written yet reads back as zeroes. */
     static void CopyOut(Storage const &st, lt::piece_index_t piece,
                         int64_t offset, int len, char *out)
     {
-        int done = 0;
-        for (lt::file_slice const &s : st.files->map_block(piece, offset, len))
+        const size_t length = static_cast<size_t>(len);
+        auto it = st.pieces.find(piece);
+        if (it == st.pieces.end())
         {
-            std::memcpy(out + done,
-                        st.data[static_cast<int>(s.file_index)].data() + s.offset,
-                        static_cast<size_t>(s.size));
-            done += static_cast<int>(s.size);
+            std::memset(out, 0, length);
+            return;
         }
+        const std::vector<char> &buf = it->second;
+        const size_t off = static_cast<size_t>(offset);
+        const size_t avail = buf.size() > off ? buf.size() - off : 0;
+        const size_t n = std::min(avail, length);
+        if (n > 0)
+            std::memcpy(out, buf.data() + off, n);
+        if (n < length)
+            std::memset(out + n, 0, length - n);
     }
 
     static void CopyIn(Storage &st, lt::piece_index_t piece,
                        int64_t offset, int len, char const *in)
     {
-        int done = 0;
-        for (lt::file_slice const &s : st.files->map_block(piece, offset, len))
-        {
-            std::memcpy(st.data[static_cast<int>(s.file_index)].data() + s.offset,
-                        in + done, static_cast<size_t>(s.size));
-            done += static_cast<int>(s.size);
-        }
+        std::vector<char> &buf = st.pieces[piece];
+        if (buf.empty())
+            buf.resize(static_cast<size_t>(st.files->piece_size(piece)));
+        const size_t end = static_cast<size_t>(offset) + static_cast<size_t>(len);
+        if (end > buf.size())
+            buf.resize(end);
+        std::memcpy(buf.data() + offset, in, static_cast<size_t>(len));
     }
 
     lt::io_context &ios_;

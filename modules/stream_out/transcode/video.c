@@ -579,7 +579,11 @@ int transcode_video_process( sout_stream_t *p_stream, sout_stream_id_sys_t *id,
 {
     *out = NULL;
 
-    bool b_eos = in && (in->i_flags & BLOCK_FLAG_END_OF_SEQUENCE);
+    /* End-of-sequence arrives either flagged on the last input block (some
+     * packetizers tag it) or as a NULL drain block at EOS. Treat the NULL
+     * drain as EOS too, so downstream outputs (e.g. a torrent cache marker)
+     * see a clean finish even for codecs whose packetizer does not tag it. */
+    bool b_eos = in == NULL || (in->i_flags & BLOCK_FLAG_END_OF_SEQUENCE);
 
     int ret = id->p_decoder->pf_decode( id->p_decoder, in );
     if( ret != VLCDEC_SUCCESS )
@@ -617,7 +621,7 @@ int transcode_video_process( sout_stream_t *p_stream, sout_stream_id_sys_t *id,
     if (drained != NULL)
         block_ChainRelease(drained);
 
-    if( b_eos )
+    if( b_eos && !has_error )
         tag_last_block_with_flag( out, BLOCK_FLAG_END_OF_SEQUENCE );
 
     return has_error ? VLC_EGENERIC : VLC_SUCCESS;

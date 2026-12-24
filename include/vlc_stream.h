@@ -139,6 +139,7 @@ struct stream_t
     const char  *psz_location; /**< Location (URL with the scheme stripped) */
     char        *psz_filepath; /**< Local file path (if applicable) */
     bool         b_preparsing; /**< True if this access is used to preparse */
+    bool         b_thumbnailing; /**< True if this access is used to thumbnail */
     input_item_t *p_input_item;/**< Input item (can be NULL) */
 
     /**

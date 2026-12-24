@@ -361,7 +361,7 @@ struct TorrentEntry
     lt::torrent_handle handle;
     unsigned refs = 0; /* number of open accesses */
     int num_files = 0;
-    bool keep = true; /* keep the data on disk once the torrent is closed */
+    unsigned keep_refs = 0; /* open accesses that want to keep the data on disk */
     std::map<lt::file_index_t, unsigned> open_files;
     std::map<lt::piece_index_t, PieceBuffer> cache;
     std::set<lt::piece_index_t> pending; /* read_piece() requests in flight */
@@ -585,7 +585,7 @@ struct Session
                 continue;
             }
             const lt::sha1_hash hash = it->first;
-            if (!memory && entry.keep)
+            if (!memory && entry.keep_refs > 0)
             {
                 entry.handle.save_resume_data();
                 dying[hash] = now;
@@ -746,6 +746,7 @@ struct access_sys_t
     std::shared_ptr<TorrentEntry> entry;
     lt::sha1_hash hash;
     bool directory = false; /* magnet playlist node (no file selected yet) */
+    bool keep_vote = false; /* this access wants to keep the payload on disk */
     std::string magnet;     /* original magnet MRL, to build subitem MRLs */
     std::string file_name;  /* name of the file being streamed */
     std::string save_path;  /* torrent download directory */
@@ -920,6 +921,7 @@ static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
 
     UpdateDeadlines(sys, piece);
 
+    int retries = 0;
     for (;;)
     {
         if (vlc_killed())
@@ -930,8 +932,16 @@ static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
         {
             if (it->second.error)
             {
-                msg_Err(access, "torrent piece %d read error", piece);
-                return -1;
+                /* A disk read can fail transiently; drop the failed result and
+                 * retry a few times rather than failing the piece forever. */
+                entry.cache.erase(it);
+                entry.pending.erase(lt::piece_index_t(piece));
+                if (++retries > 3)
+                {
+                    msg_Err(access, "torrent piece %d read error", piece);
+                    return -1;
+                }
+                continue;
             }
             if (it->second.data.size() < in_piece + chunk)
             {
@@ -1204,7 +1214,11 @@ static int ReadDir(stream_t *access, input_item_node_t *node)
             }
         }
         if (mrl.empty())
-            mrl = sys->magnet + "&file=" + std::to_string(i);
+        {
+            const bool magnet_base = sys->magnet.compare(0, 7, "magnet:") == 0;
+            mrl = sys->magnet + (magnet_base ? "&file=" : "?file=")
+                + std::to_string(i);
+        }
 
         input_item_t *item =
             input_item_NewExt(mrl.c_str(), name.c_str(), INPUT_DURATION_UNSET,
@@ -1278,6 +1292,9 @@ static void ReleaseTorrent(access_sys_t *sys)
     if (it != entry.open_files.end() && --it->second == 0)
         entry.open_files.erase(it);
 
+    if (sys->keep_vote && entry.keep_refs > 0)
+        entry.keep_refs--;
+
     if (--entry.refs == 0)
     {
         /* Stop downloading and let the torrent linger before it is discarded
@@ -1334,7 +1351,14 @@ static int Open(vlc_object_t *obj)
     auto *access = (stream_t *)obj;
     const char *mrl = access->psz_url;
     const bool is_magnet = strncasecmp(mrl, "magnet:", 7) == 0;
-    const bool memory = var_InheritBool(access, "torrent-memory-only");
+    /* Background opens (metadata preparse, thumbnailing) run without the
+     * item's playback options, so "torrent-memory-only" may be absent even
+     * for a memory-only item (e.g. when the media library re-parses or
+     * thumbnails a remembered stream). Never write to disk for them: force
+     * the RAM session regardless of the option. */
+    const bool background = access->b_preparsing || access->b_thumbnailing;
+    const bool memory = background
+        || var_InheritBool(access, "torrent-memory-only");
     int cache_resolution =
         static_cast<int>(var_InheritInteger(access, "torrent-cache-resolution"));
     if (!vlc_torrent_cache::ValidHeight(cache_resolution) || memory)
@@ -1488,20 +1512,25 @@ static int Open(vlc_object_t *obj)
     sys->cache_resolution = cache_resolution;
     sys->requested_file = file_idx;
 
-    /* A magnet that already carries a sout chain (a generated cache subitem)
+    /* A stream that already carries a sout chain (a generated cache subitem)
      * or a cache-first demux filter plays directly. Otherwise, when a reduced
-     * cache is requested, route the selected file through a one-item playlist
-     * node so ReadDir can attach the per-file transcode/filter chain. */
+     * cache is requested, route the selected file(s) through a playlist node so
+     * ReadDir can attach the per-file transcode/filter chain. This applies to
+     * magnets and to direct torrent:// MRLs alike, so a torrent://...?file=N
+     * opened with a cache resolution still produces a cache. */
     char *sout = var_InheritString(access, "sout");
     const bool has_sout = sout != nullptr && sout[0] != '\0';
     free(sout);
     char *demux_filter = var_InheritString(access, "demux-filter");
     const bool has_filter = demux_filter != nullptr && demux_filter[0] != '\0';
     free(demux_filter);
-    sys->directory = is_magnet
-        && (file_idx < 0 || (cache_resolution > 0 && !has_sout && !has_filter));
+    const bool needs_cache_chain =
+        cache_resolution > 0 && !has_sout && !has_filter;
+    sys->directory = (is_magnet && file_idx < 0) || needs_cache_chain;
     if (is_magnet)
         sys->magnet = magnet_mrl;
+    else
+        sys->magnet = std::string(mrl).substr(0, std::string(mrl).find('?'));
 
     bool registered = false;
     {
@@ -1532,10 +1561,15 @@ static int Open(vlc_object_t *obj)
             s.torrents.emplace(sys->hash, sys->entry);
         }
         sys->entry->refs++;
-        /* Reduced-resolution caching keeps only the transcoded copy; the
-         * original torrent pieces are temporary. */
-        sys->entry->keep = cache_resolution > 0
-            ? false : var_InheritBool(access, "torrent-keep-download");
+        /* Keep the payload only while at least one open access wants it.
+         * Reduced-resolution caching treats the original pieces as temporary,
+         * so a cache-mode access does not vote to keep; a later keep-mode
+         * access of the same torrent must not have its data deleted, and vice
+         * versa. */
+        sys->keep_vote = cache_resolution == 0
+            && var_InheritBool(access, "torrent-keep-download");
+        if (sys->keep_vote)
+            sys->entry->keep_refs++;
         if (was_empty)
             s.SetDiscovery(true);
         registered = true;
@@ -1610,6 +1644,12 @@ static int Open(vlc_object_t *obj)
                 {
                     msg_Dbg(obj, "playing reduced-resolution cache %s",
                             sys->cache_path.c_str());
+                    /* Playing from the finished cache: do not keep downloading
+                     * the original payload in the background. */
+                    {
+                        std::lock_guard<std::mutex> lock(sys->session->mutex);
+                        UpdateFilePriorities(*sys->entry);
+                    }
                     access->p_sys = sys;
                     access->pf_read = CacheRead;
                     access->pf_seek = CacheSeek;

@@ -41,9 +41,83 @@ typedef struct
     demux_t *p_cache;        /* reduced-resolution cache demuxer */
     demux_t *p_original;     /* underlying torrent demuxer */
     es_out_t *p_out;         /* real ES output shared by both */
+    es_out_t cache_out;      /* proxy ES output boosting cache ES priority */
+    char *psz_cache_uri;     /* cache file URI, kept to reopen on backward seek */
     vlc_tick_t i_cache_end;  /* reusable cached prefix duration */
     bool b_cache_phase;
 } demux_sys_t;
+
+/* The cache demuxer and the original demuxer share one ES output and each
+ * registers its own elementary streams. During the cache phase the cache
+ * streams must win selection over the silent, seeked-ahead original ones.
+ * es_out auto-selects the higher-priority ES, so feed the cache demuxer through
+ * a thin proxy that raises the priority of every ES it adds. Deleting the cache
+ * demuxer on switch removes its ES and lets the original ones be selected again.
+ */
+static es_out_id_t *CacheEsAdd(es_out_t *out, input_source_t *in,
+                               const es_format_t *fmt)
+{
+    demux_sys_t *sys = container_of(out, demux_sys_t, cache_out);
+    es_format_t boosted;
+    if (es_format_Copy(&boosted, fmt) != VLC_SUCCESS)
+        return NULL;
+    if (boosted.i_priority < ES_PRIORITY_SELECTABLE_MIN + 1)
+        boosted.i_priority = ES_PRIORITY_SELECTABLE_MIN + 1;
+    es_out_id_t *id = sys->p_out->cbs->add(sys->p_out, in, &boosted);
+    es_format_Clean(&boosted);
+    return id;
+}
+
+static int CacheEsSend(es_out_t *out, es_out_id_t *id, block_t *block)
+{
+    demux_sys_t *sys = container_of(out, demux_sys_t, cache_out);
+    return sys->p_out->cbs->send(sys->p_out, id, block);
+}
+
+static void CacheEsDel(es_out_t *out, es_out_id_t *id)
+{
+    demux_sys_t *sys = container_of(out, demux_sys_t, cache_out);
+    sys->p_out->cbs->del(sys->p_out, id);
+}
+
+static int CacheEsControl(es_out_t *out, input_source_t *in, int query,
+                          va_list args)
+{
+    demux_sys_t *sys = container_of(out, demux_sys_t, cache_out);
+    return sys->p_out->cbs->control(sys->p_out, in, query, args);
+}
+
+static void CacheEsDestroy(es_out_t *out)
+{
+    /* Borrowed proxy embedded in demux_sys_t; freed with it. */
+    (void)out;
+}
+
+static const struct es_out_callbacks cache_es_cbs = {
+    .add = CacheEsAdd,
+    .send = CacheEsSend,
+    .del = CacheEsDel,
+    .control = CacheEsControl,
+    .destroy = CacheEsDestroy,
+};
+
+/* (Re)open the cache demuxer on the priority-boosting proxy output. */
+static int OpenCacheDemux(demux_t *p_demux)
+{
+    demux_sys_t *sys = p_demux->p_sys;
+    stream_t *s = vlc_stream_NewURL(p_demux, sys->psz_cache_uri);
+    if (s == NULL)
+        return VLC_EGENERIC;
+    sys->p_cache = demux_New(VLC_OBJECT(p_demux), "any", sys->psz_cache_uri,
+                             s, &sys->cache_out);
+    if (sys->p_cache == NULL)
+    {
+        vlc_stream_Delete(s);
+        return VLC_EGENERIC;
+    }
+    sys->b_cache_phase = true;
+    return VLC_SUCCESS;
+}
 
 static vlc_tick_t ReadCacheDuration(const char *psz_path)
 {
@@ -79,15 +153,23 @@ static void SwitchToOriginal(demux_t *p_demux)
 
     msg_Dbg(p_demux, "torrent cache prefix finished, switching to original");
 
-    /* Deleting the cache demuxer removes its ES from the shared output. */
+    /* Switch at the cache's actual current time rather than the recorded prefix
+     * length: an interrupted cache can hold less than the index claims, and
+     * seeking the original past the real cached end would skip content. */
+    vlc_tick_t i_switch = p_sys->i_cache_end;
     if (p_sys->p_cache != NULL)
     {
+        vlc_tick_t i_time;
+        if (demux_Control(p_sys->p_cache, DEMUX_GET_TIME, &i_time) == VLC_SUCCESS
+            && i_time != VLC_TICK_INVALID)
+            i_switch = i_time;
+        /* Deleting the cache demuxer removes its ES from the shared output. */
         demux_Delete(p_sys->p_cache);
         p_sys->p_cache = NULL;
     }
 
     es_out_Control(p_sys->p_out, ES_OUT_RESET_PCR);
-    demux_Control(p_sys->p_original, DEMUX_SET_TIME, p_sys->i_cache_end, true);
+    demux_Control(p_sys->p_original, DEMUX_SET_TIME, i_switch, true);
     p_sys->b_cache_phase = false;
 }
 
@@ -164,12 +246,19 @@ static int Control(demux_t *p_demux, int i_query, va_list args)
             vlc_tick_t i_time = va_arg(args, vlc_tick_t);
             bool b_precise = va_arg(args, int) != 0;
 
-            if (i_time < p_sys->i_cache_end && p_sys->p_cache != NULL)
+            if (i_time < p_sys->i_cache_end)
             {
+                /* Seek back into the cached prefix: reopen the cache demuxer if
+                 * a previous switch closed it, so the prefix plays from disk
+                 * again instead of re-downloading from the torrent. */
+                if (p_sys->p_cache == NULL
+                    && OpenCacheDemux(p_demux) != VLC_SUCCESS)
+                    return VLC_EGENERIC;
                 if (demux_Control(p_sys->p_cache, DEMUX_SET_TIME,
                                   i_time, b_precise) != VLC_SUCCESS)
                     return VLC_EGENERIC;
                 p_sys->b_cache_phase = true;
+                es_out_Control(p_sys->p_out, ES_OUT_RESET_PCR);
                 /* Prefetch the original from the point where the cache ends so
                  * the switch is ready when the cached prefix runs out. */
                 demux_Control(p_sys->p_original, DEMUX_SET_TIME,
@@ -231,6 +320,7 @@ static int Open(vlc_object_t *p_this)
 
     p_sys->p_original = p_demux->s;
     p_sys->p_out = p_sys->p_original->out;
+    p_sys->cache_out.cbs = &cache_es_cbs;
     p_sys->i_cache_end = ReadCacheDuration(psz_path);
     if (p_sys->i_cache_end == VLC_TICK_INVALID)
     {
@@ -239,34 +329,23 @@ static int Open(vlc_object_t *p_this)
         return VLC_EGENERIC;
     }
 
-    char *psz_uri = vlc_path2uri(psz_path, "file");
+    p_sys->psz_cache_uri = vlc_path2uri(psz_path, "file");
     free(psz_path);
-    if (psz_uri == NULL)
+    if (p_sys->psz_cache_uri == NULL)
     {
         free(p_sys);
         return VLC_ENOMEM;
     }
 
-    stream_t *p_stream = vlc_stream_NewURL(p_demux, psz_uri);
-    if (p_stream == NULL)
-    {
-        free(psz_uri);
-        free(p_sys);
-        return VLC_EGENERIC;
-    }
-
-    p_sys->p_cache = demux_New(VLC_OBJECT(p_demux), "any", psz_uri,
-                               p_stream, p_sys->p_out);
-    free(psz_uri);
-    if (p_sys->p_cache == NULL)
-    {
-        vlc_stream_Delete(p_stream);
-        free(p_sys);
-        return VLC_EGENERIC;
-    }
-
-    p_sys->b_cache_phase = true;
     p_demux->p_sys = p_sys;
+    if (OpenCacheDemux(p_demux) != VLC_SUCCESS)
+    {
+        free(p_sys->psz_cache_uri);
+        free(p_sys);
+        p_demux->p_sys = NULL;
+        return VLC_EGENERIC;
+    }
+
     p_demux->pf_demux = Demux;
     p_demux->pf_control = Control;
 
@@ -286,6 +365,7 @@ static void Close(vlc_object_t *p_this)
 
     if (p_sys->p_cache != NULL)
         demux_Delete(p_sys->p_cache);
+    free(p_sys->psz_cache_uri);
     free(p_sys);
 }
 

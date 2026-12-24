@@ -583,6 +583,11 @@ static inline input_thread_private_t *input_priv(input_thread_t *input)
     return container_of(input, input_thread_private_t, input);
 }
 
+static inline bool input_IsThumbnailing(input_thread_t *input)
+{
+    return input_priv(input)->type == INPUT_TYPE_THUMBNAILING;
+}
+
 /***************************************************************************
  * Internal control helpers
  ***************************************************************************/

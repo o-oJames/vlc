@@ -35,6 +35,7 @@
 #include <vlc_access.h>
 
 #include "stream.h"
+#include "input_internal.h"
 
 struct vlc_access_private
 {
@@ -106,6 +107,7 @@ static stream_t *access_New(vlc_object_t *parent, input_thread_t *input,
     access->psz_url = strdup(mrl);
     access->psz_filepath = NULL;
     access->b_preparsing = preparsing;
+    access->b_thumbnailing = input != NULL && input_IsThumbnailing(input);
     priv = vlc_stream_Private(access);
 
     if (unlikely(access->psz_url == NULL))

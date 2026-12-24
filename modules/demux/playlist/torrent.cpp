@@ -178,6 +178,9 @@ static int ReadDir(stream_t *demux, input_item_node_t *node)
         var_InheritInteger(demux, "torrent-cache-resolution"));
     if (!vlc_torrent_cache::ValidHeight(height))
         height = 0;
+    /* Background opens must not write a reduced-resolution disk cache. */
+    if (demux->b_preparsing || demux->b_thumbnailing)
+        height = 0;
     const std::string save_path = vlc_torrent_cache::SavePath(VLC_OBJECT(demux));
     const std::string hash_hex =
         vlc_torrent_cache::HashHex(sys->info->info_hashes().get_best());

@@ -279,10 +279,18 @@ static int Create( vlc_object_t *p_this )
             else if( ( i_chan & AOUT_CHANS_FRONT_CENTER ) && !( i_chan & AOUT_CHANS_MIDDLE )
              && !( i_out_physical_channels & AOUT_CHANS_REAR ) )
             {
-                /* Use Rear chans as Front Center chans if Rear chans are not used */
-                assert( i + 2 < AOUT_CHAN_MAX );
-                assert( pi_vlc_chan_order_wg4[i + 2] & AOUT_CHANS_REAR );
-                channel_map[i_dst_idx] = src_chans[i + 2];
+                /* Use Rear chans as Front Center chans if Rear chans are not
+                 * used. Front Center channels do not sit a fixed offset from
+                 * the Rear ones in pi_vlc_chan_order_wg4, so look up the
+                 * matching Rear channel index explicitly. */
+                const vlc_channel_mask i_rear = ( i_chan & AOUT_CHAN_FRONT_LEFT_CENTER )
+                                              ? AOUT_CHAN_REARLEFT : AOUT_CHAN_REARRIGHT;
+                unsigned i_rear_idx = 0;
+                while( i_rear_idx < AOUT_CHAN_MAX
+                    && pi_vlc_chan_order_wg4[i_rear_idx] != i_rear )
+                    i_rear_idx++;
+                assert( i_rear_idx < AOUT_CHAN_MAX );
+                channel_map[i_dst_idx] = src_chans[i_rear_idx];
             }
             else
                 channel_map[i_dst_idx] = -1;

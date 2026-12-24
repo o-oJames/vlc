@@ -156,6 +156,7 @@ demux_t *demux_NewAdvanced( vlc_object_t *p_obj, input_thread_t *p_input,
     p_demux->s              = s;
     p_demux->out            = out;
     p_demux->b_preparsing   = b_preparsing;
+    p_demux->b_thumbnailing = p_input != NULL && input_IsThumbnailing(p_input);
 
     p_demux->pf_readdir = NULL;
     p_demux->pf_demux   = NULL;

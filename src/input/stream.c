@@ -82,6 +82,7 @@ stream_t *vlc_stream_CustomNew(vlc_object_t *parent,
     s->psz_location = NULL;
     s->psz_filepath = NULL;
     s->b_preparsing = false;
+    s->b_thumbnailing = false;
     s->p_input_item = NULL;
     s->s = NULL;
     s->out = NULL;

@@ -114,6 +114,8 @@ static CVReturn DisplayLinkCallback(CVDisplayLinkRef displayLink,
 - (void)dealloc
 {
     [_mapTimer invalidate];
+    if (_mapItem != NULL)
+        input_item_Release(_mapItem);
     CVDisplayLinkRelease(_displayLink);
 }
 
@@ -241,7 +243,11 @@ static CVReturn DisplayLinkCallback(CVDisplayLinkRef displayLink,
     input_item_t * const item = playerController.currentMedia.vlcInputItem;
 
     if (item != _mapItem) {
-        _mapItem = item;
+        /* Hold a reference so the pointer cannot dangle (and be reused by a
+         * different item) between polls, which would show a stale map. */
+        if (_mapItem != NULL)
+            input_item_Release(_mapItem);
+        _mapItem = item != NULL ? input_item_Hold(item) : NULL;
         _lastMapString = nil;
         if (_downloadedRanges.count > 0) {
             _downloadedRanges = nil;
