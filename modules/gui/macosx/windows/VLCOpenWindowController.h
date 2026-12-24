@@ -49,6 +49,9 @@
 @property (readwrite, weak) IBOutlet NSImageView *fileIconWell;
 @property (readwrite, weak) IBOutlet NSButton *fileBrowseButton;
 @property (readwrite, weak) IBOutlet NSButton *fileTreatAsPipeButton;
+/* Driven to make room for the torrent memory-only row beneath the pipe checkbox. */
+@property (readwrite, weak) IBOutlet NSLayoutConstraint *fileSubSettingsTopConstraint;
+@property (readwrite, weak) IBOutlet NSLayoutConstraint *fileCustomBoxTopConstraint;
 @property (readwrite, weak) IBOutlet NSButton *fileSlaveCheckbox;
 @property (readwrite, weak) IBOutlet NSButton *fileSelectSlaveButton;
 @property (readwrite, weak) IBOutlet NSTextField *fileSlaveFilenameLabel;

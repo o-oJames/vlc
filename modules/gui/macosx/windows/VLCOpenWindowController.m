@@ -660,6 +660,12 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
     [_netTorrentCacheResolutionLabel setHidden:!torrent || netMemoryOnly];
     [_netTorrentCacheResolutionPopup setHidden:!torrent || netMemoryOnly];
     [_netTorrentCacheResolutionPopup setEnabled:torrent && !netMemoryOnly];
+
+    /* Make room for the memory-only row beneath the pipe checkbox: shift the
+     * subtitle / sync chain down and reclaim the same space above the
+     * custom-playback box, so the dialog height stays unchanged. */
+    self.fileSubSettingsTopConstraint.constant = torrent ? 50 : 34;
+    self.fileCustomBoxTopConstraint.constant = torrent ? 8 : 24;
 }
 
 - (NSView *)tabViewWithIdentifier:(NSString *)identifier
@@ -677,34 +683,25 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
     if (view == nil)
         return;
 
-    NSRect memoryFrame = stacked ? NSMakeRect(15, 100, 525, 18)
-                                 : NSMakeRect(15, 48, 280, 18);
-    NSButton *memory = [[NSButton alloc] initWithFrame:memoryFrame];
+    NSButton *memory = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 278, 18)];
     [memory setButtonType:NSButtonTypeSwitch];
     [memory setTitle:_NS("Play in memory only (don't save to disk)")];
     [memory setFont:[NSFont messageFontOfSize:11]];
     [memory setState:NSControlStateValueOff];
-    [memory setAutoresizingMask:NSViewWidthSizable];
     [memory setHidden:YES];
     [memory setTarget:self];
     [memory setAction:@selector(torrentMemoryOnlyChanged:)];
     [view addSubview:memory];
 
-    NSRect labelFrame = stacked ? NSMakeRect(15, 74, 110, 14)
-                                : NSMakeRect(300, 50, 100, 14);
     NSTextField *resolutionLabel =
         [NSTextField labelWithString:_NS("Cache resolution:")];
-    [resolutionLabel setFrame:labelFrame];
     [resolutionLabel setFont:[NSFont messageFontOfSize:11]];
     [resolutionLabel setHidden:YES];
     [view addSubview:resolutionLabel];
 
-    NSRect popupFrame = stacked ? NSMakeRect(130, 70, 140, 22)
-                                : NSMakeRect(405, 46, 135, 22);
     NSPopUpButton *resolutionPopup =
-        [[NSPopUpButton alloc] initWithFrame:popupFrame pullsDown:NO];
+        [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 135, 22) pullsDown:NO];
     [resolutionPopup setFont:[NSFont messageFontOfSize:11]];
-    [resolutionPopup setAutoresizingMask:NSViewMinXMargin];
     [resolutionPopup setHidden:YES];
     [resolutionPopup addItemWithTitle:_NS("Original")];
     [[resolutionPopup lastItem] setRepresentedObject:@0];
@@ -716,6 +713,34 @@ NSString *const VLCOpenTextFieldWasClicked = @"VLCOpenTextFieldWasClicked";
     }
     [resolutionPopup selectItemAtIndex:0];
     [view addSubview:resolutionPopup];
+
+    if (stacked) {
+        /* Network tab: free-floating rows beneath the URL field, aligned to
+         * the tab's 19pt content margin (the URL label leading). */
+        [memory setFrame:NSMakeRect(19, 100, 521, 18)];
+        [memory setAutoresizingMask:NSViewWidthSizable];
+        [resolutionLabel setFrame:NSMakeRect(19, 74, 110, 14)];
+        [resolutionPopup setFrame:NSMakeRect(134, 70, 140, 22)];
+        [resolutionPopup setAutoresizingMask:NSViewMinXMargin];
+    } else {
+        /* File tab: seat the checkbox directly beneath "Treat as a pipe" and
+         * above "Add subtitle file", aligned to the 17pt checkbox column. The
+         * subtitle / sync / custom-playback chain is shifted down to make room
+         * while a torrent is selected (see -updateTorrentOptionsVisibility). */
+        [memory setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [resolutionLabel setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [resolutionPopup setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [NSLayoutConstraint activateConstraints:@[
+            [memory.leadingAnchor constraintEqualToAnchor:view.leadingAnchor constant:17],
+            [memory.topAnchor constraintEqualToAnchor:self.fileTreatAsPipeButton.bottomAnchor constant:8],
+            [memory.trailingAnchor constraintLessThanOrEqualToAnchor:resolutionLabel.leadingAnchor constant:-12],
+            [resolutionLabel.trailingAnchor constraintEqualToAnchor:resolutionPopup.leadingAnchor constant:-8],
+            [resolutionLabel.centerYAnchor constraintEqualToAnchor:memory.centerYAnchor],
+            [resolutionPopup.trailingAnchor constraintEqualToAnchor:view.trailingAnchor constant:-16],
+            [resolutionPopup.centerYAnchor constraintEqualToAnchor:memory.centerYAnchor],
+            [resolutionPopup.widthAnchor constraintEqualToConstant:135],
+        ]];
+    }
 
     if (isNetwork) {
         _netTorrentMemoryOnlyCheckbox = memory;
