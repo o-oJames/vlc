@@ -24,7 +24,9 @@
 #import "library/VLCLibraryModel.h"
 #import "library/VLCLibraryRepresentedItem.h"
 #import "library/VLCLibraryRepresentedItemCollectionViewItem.h"
+#import "library/home-library/VLCLibraryHomeSection.h"
 #import "library/home-library/VLCLibraryHomeViewActionsView.h"
+#import "library/home-library/VLCLibraryHomeViewCustomizationController.h"
 #import "library/home-library/VLCLibraryHomeViewAudioCarouselContainerView.h"
 #import "library/home-library/VLCLibraryHomeViewBrowseCarouselContainerView.h"
 #import "library/home-library/VLCLibraryHomeViewRecentlyAddedCarouselContainerView.h"
@@ -81,6 +83,11 @@
 - (void)connect {}
 - (void)disconnect {}
 - (void)presentLibraryItem:(id<VLCMediaLibraryItemProtocol>)item {}
+@end
+
+@interface VLCLibraryHomeViewCustomizationController (StackTest)
+- (void)toggleSection:(NSButton *)sender;
+- (void)restoreDefaults:(id)sender;
 @end
 
 @interface VLCHomeStackTestMediaItem : NSObject
@@ -146,6 +153,12 @@ static VLCMediaLibraryMediaItem *VLCHomeStackMediaItem(int64_t libraryID,
                        forItemWithIdentifier:source.collectionViewItemIdentifier];
         source.collectionView.dataSource = source;
     }];
+    // These ordering tests exercise every section; enable them all explicitly.
+    NSMutableArray<NSString *> *allIdentifiers = [NSMutableArray array];
+    for (NSNumber *section in VLCLibraryHomeSection.allSections) {
+        [allIdentifiers addObject:[VLCLibraryHomeSection identifierForSection:section.unsignedIntegerValue]];
+    }
+    [self.defaults setObject:allIdentifiers forKey:VLCLibraryHomeSectionsKey];
     _controller = [[VLCLibraryHomeViewStackViewController alloc] init];
     XCTestExpectation * const recentsLoaded = [self expectSnapshot:@[] inView:_controller.recentsView];
     XCTestExpectation * const videosLoaded = [self expectSnapshot:@[] inView:_controller.recentlyAddedVideosView];
@@ -249,14 +262,15 @@ static VLCMediaLibraryMediaItem *VLCHomeStackMediaItem(int64_t libraryID,
 {
     const NSUInteger videosIndex = [_stackView.arrangedSubviews indexOfObject:_controller.recentlyAddedVideosView];
     const NSUInteger audioIndex = [_stackView.arrangedSubviews indexOfObject:_controller.recentlyAddedAudioView];
-    const NSUInteger expectedIndex = 2 + (_controller.audioRecentsView != nil);
+    const NSUInteger expectedIndex = 3 + (_controller.audioRecentsView != nil);
     XCTAssertEqual(videosIndex, expectedIndex);
     XCTAssertEqual(audioIndex, videosIndex + 1);
     XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.browseView], audioIndex + 1);
-    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.actionsView], (NSUInteger)0);
-    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.recentsView], (NSUInteger)1);
+    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.customizationView], (NSUInteger)0);
+    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.actionsView], (NSUInteger)1);
+    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.recentsView], (NSUInteger)2);
     if (_controller.audioRecentsView != nil) {
-        XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.audioRecentsView], (NSUInteger)2);
+        XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.audioRecentsView], (NSUInteger)3);
     }
 }
 
@@ -377,6 +391,93 @@ static VLCMediaLibraryMediaItem *VLCHomeStackMediaItem(int64_t libraryID,
                                            forCollectionView:videos.collectionView], latestVideo);
     XCTAssertEqual([audio.dataSource libraryItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]
                                           forCollectionView:audio.collectionView], latestSong);
+}
+
+- (void)testRecentlyWatchedSectionIsHiddenByDefault
+{
+    // setUp enabled every section; restore the shipped default selection.
+    [VLCLibraryHomeSection restoreDefaultSections];
+    XCTAssertFalse([VLCLibraryHomeSection isSectionEnabled:VLCLibraryHomeSectionRecentlyWatched]);
+    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.recentsView], NSNotFound);
+
+    // Even with playback recents present, the section stays off the page.
+    [self setRecentItems:@[VLCHomeStackMediaItem(100, VLC_ML_MEDIA_TYPE_VIDEO, @"Latest video")]];
+    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.recentsView], NSNotFound);
+    XCTAssertNotEqual([_stackView.arrangedSubviews indexOfObject:_controller.browseView], NSNotFound);
+
+    // Opting back in restores the row in its canonical position.
+    [VLCLibraryHomeSection setSection:VLCLibraryHomeSectionRecentlyWatched enabled:YES];
+    [self assertRecentlyAddedRowsPrecedeBrowse];
+}
+
+- (void)testDisablingAndReenablingASectionPreservesOrder
+{
+    [self setRecentItems:@[VLCHomeStackMediaItem(100, VLC_ML_MEDIA_TYPE_VIDEO, @"Latest video")]];
+    self.recentAudioCount = 1;
+    [NSNotificationCenter.defaultCenter postNotificationName:VLCLibraryModelRecentAudioMediaListReset object:self];
+    [self assertRecentlyAddedRowsPrecedeBrowse];
+
+    [VLCLibraryHomeSection setSection:VLCLibraryHomeSectionRecentlyAddedVideos enabled:NO];
+    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.recentlyAddedVideosView], NSNotFound);
+
+    NSArray<NSView *> * const arranged = _stackView.arrangedSubviews;
+    const NSUInteger recentsIndex = [arranged indexOfObject:_controller.recentsView];
+    const NSUInteger audioRecentsIndex = [arranged indexOfObject:_controller.audioRecentsView];
+    const NSUInteger addedAudioIndex = [arranged indexOfObject:_controller.recentlyAddedAudioView];
+    const NSUInteger browseIndex = [arranged indexOfObject:_controller.browseView];
+    XCTAssertLessThan(recentsIndex, audioRecentsIndex);
+    XCTAssertLessThan(audioRecentsIndex, addedAudioIndex);
+    XCTAssertLessThan(addedAudioIndex, browseIndex);
+
+    [VLCLibraryHomeSection setSection:VLCLibraryHomeSectionRecentlyAddedVideos enabled:YES];
+    [self assertRecentlyAddedRowsPrecedeBrowse];
+}
+
+- (void)testDisablingAllSectionsLeavesOnlyChrome
+{
+    for (NSNumber * const section in VLCLibraryHomeSection.allSections) {
+        [VLCLibraryHomeSection setSection:section.unsignedIntegerValue enabled:NO];
+    }
+    XCTAssertEqual(_stackView.arrangedSubviews.count, (NSUInteger)2);
+    XCTAssertEqual(_stackView.arrangedSubviews[0], _controller.customizationView);
+    XCTAssertEqual(_stackView.arrangedSubviews[1], _controller.actionsView);
+}
+
+- (void)testAudioRecentsSectionRespectsPreference
+{
+    self.recentAudioCount = 1;
+    [NSNotificationCenter.defaultCenter postNotificationName:VLCLibraryModelRecentAudioMediaListReset object:self];
+    XCTAssertNotEqual([_stackView.arrangedSubviews indexOfObject:_controller.audioRecentsView], NSNotFound);
+
+    [VLCLibraryHomeSection setSection:VLCLibraryHomeSectionRecentlyListened enabled:NO];
+    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.audioRecentsView], NSNotFound);
+
+    [VLCLibraryHomeSection setSection:VLCLibraryHomeSectionRecentlyListened enabled:YES];
+    XCTAssertNotEqual([_stackView.arrangedSubviews indexOfObject:_controller.audioRecentsView], NSNotFound);
+}
+
+- (void)testCustomizationControllerActionsUpdateSelection
+{
+    [VLCLibraryHomeSection restoreDefaultSections];
+    VLCLibraryHomeViewCustomizationController * const controller =
+        [[VLCLibraryHomeViewCustomizationController alloc] init];
+
+    NSButton * const toggle = [[NSButton alloc] initWithFrame:NSZeroRect];
+    toggle.tag = VLCLibraryHomeSectionRecentlyWatched;
+
+    toggle.state = NSControlStateValueOn;
+    [controller toggleSection:toggle];
+    XCTAssertTrue([VLCLibraryHomeSection isSectionEnabled:VLCLibraryHomeSectionRecentlyWatched]);
+    XCTAssertNotEqual([_stackView.arrangedSubviews indexOfObject:_controller.recentsView], NSNotFound);
+
+    toggle.state = NSControlStateValueOff;
+    [controller toggleSection:toggle];
+    XCTAssertFalse([VLCLibraryHomeSection isSectionEnabled:VLCLibraryHomeSectionRecentlyWatched]);
+    XCTAssertEqual([_stackView.arrangedSubviews indexOfObject:_controller.recentsView], NSNotFound);
+
+    [controller restoreDefaults:nil];
+    XCTAssertFalse([VLCLibraryHomeSection isSectionEnabled:VLCLibraryHomeSectionRecentlyWatched]);
+    XCTAssertTrue([VLCLibraryHomeSection isSectionEnabled:VLCLibraryHomeSectionBrowse]);
 }
 
 @end

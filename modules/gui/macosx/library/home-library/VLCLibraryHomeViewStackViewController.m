@@ -22,6 +22,7 @@
 
 #import "VLCLibraryHomeViewStackViewController.h"
 
+#import "extensions/NSString+Helpers.h"
 #import "extensions/NSView+VLCAdditions.h"
 
 #import "library/VLCLibraryCollectionViewDelegate.h"
@@ -31,7 +32,9 @@
 #import "library/VLCLibraryItemPresentingCapable.h"
 #import "library/VLCLibraryModel.h"
 
+#import "library/home-library/VLCLibraryHomeSection.h"
 #import "library/home-library/VLCLibraryHomeViewActionsView.h"
+#import "library/home-library/VLCLibraryHomeViewCustomizationController.h"
 #import "library/home-library/VLCLibraryHomeViewAudioCarouselContainerView.h"
 #import "library/home-library/VLCLibraryHomeViewBrowseCarouselContainerView.h"
 #import "library/home-library/VLCLibraryHomeViewContainerView.h"
@@ -41,6 +44,10 @@
 #import "library/home-library/VLCLibraryHomeViewVideoGridContainerView.h"
 
 #import "library/VLCLibraryMediaGroupDescriptor.h"
+#import "library/VLCLibrarySegment.h"
+#import "library/VLCLibraryWindow.h"
+#import "library/VLCLibraryWindowSplitViewController.h"
+#import "library/VLCLibraryWindowNavigationSidebarViewController.h"
 
 #import "main/VLCMain.h"
 
@@ -50,6 +57,7 @@
 @interface VLCLibraryHomeViewStackViewController()
 {
     NSMutableArray<NSView<VLCLibraryHomeViewContainerView> *> *_containers;
+    VLCLibraryHomeViewCustomizationController *_customizationController;
 }
 @end
 
@@ -80,10 +88,60 @@
                            selector:@selector(audioRecentsChanged:)
                                name:VLCLibraryModelRecentAudioMediaItemDeleted
                              object:nil];
+    [notificationCenter addObserver:self
+                           selector:@selector(sectionsChanged:)
+                               name:VLCLibraryHomeSectionsDidChangeNotification
+                             object:nil];
+    [notificationCenter addObserver:self
+                           selector:@selector(sectionsChanged:)
+                               name:NSUserDefaultsDidChangeNotification
+                             object:nil];
 
     _containers = [NSMutableArray array];
+    [self setupCustomizationView];
     [self generateCustomContainers];
     [self generateGenericCollectionViewContainers];
+}
+
+- (void)setupCustomizationView
+{
+    _customizationController = [[VLCLibraryHomeViewCustomizationController alloc] init];
+
+    _customizationView = [[NSView alloc] initWithFrame:NSZeroRect];
+    _customizationView.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSButton * const customizeButton = [[NSButton alloc] initWithFrame:NSZeroRect];
+    customizeButton.translatesAutoresizingMaskIntoConstraints = NO;
+    customizeButton.title = _NS("Customize Home");
+    customizeButton.bezelStyle = NSBezelStyleRounded;
+    customizeButton.controlSize = NSControlSizeSmall;
+    customizeButton.font = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
+    customizeButton.target = self;
+    customizeButton.action = @selector(showCustomizationPopover:);
+    if (@available(macOS 11.0, *)) {
+        customizeButton.image = [NSImage imageWithSystemSymbolName:@"slider.horizontal.3"
+                                          accessibilityDescription:_NS("Customize Home")];
+        customizeButton.imagePosition = NSImageLeft;
+    }
+    [customizeButton setContentHuggingPriority:NSLayoutPriorityRequired
+                                forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [_customizationView addSubview:customizeButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [customizeButton.trailingAnchor constraintEqualToAnchor:_customizationView.trailingAnchor],
+        [customizeButton.topAnchor constraintEqualToAnchor:_customizationView.topAnchor],
+        [customizeButton.bottomAnchor constraintEqualToAnchor:_customizationView.bottomAnchor],
+        [customizeButton.leadingAnchor constraintGreaterThanOrEqualToAnchor:_customizationView.leadingAnchor],
+    ]];
+}
+
+- (void)showCustomizationPopover:(NSButton *)sender
+{
+    [_customizationController showPopoverRelativeToView:sender];
+}
+
+- (void)sectionsChanged:(__unused NSNotification *)notification
+{
+    [self updateVisibleSections];
 }
 
 - (void)generateCustomContainers
@@ -91,22 +149,18 @@
     _actionsView = [VLCLibraryHomeViewActionsView fromNibWithOwner:self];
     _recentsView = [[VLCLibraryHomeViewVideoCarouselContainerView alloc] init];
     self.recentsView.videoGroup = VLCMediaLibraryParentGroupTypeRecentVideos;
-
-    [self addView:self.actionsView toStackView:self.collectionsStackView];
     [_containers addObject:self.recentsView];
-    [self addContainerView:self.recentsView toStackView:self.collectionsStackView];
-    [self audioRecentsChanged:nil];
+
     _recentlyAddedVideosView = [[VLCLibraryHomeViewRecentlyAddedCarouselContainerView alloc]
         initWithGroup:VLCMediaLibraryParentGroupTypeRecentlyAddedVideos];
     [_containers addObject:self.recentlyAddedVideosView];
-    [self addContainerView:self.recentlyAddedVideosView toStackView:self.collectionsStackView];
     _recentlyAddedAudioView = [[VLCLibraryHomeViewRecentlyAddedCarouselContainerView alloc]
         initWithGroup:VLCMediaLibraryParentGroupTypeRecentlyAddedAudios];
     [_containers addObject:self.recentlyAddedAudioView];
-    [self addContainerView:self.recentlyAddedAudioView toStackView:self.collectionsStackView];
     _browseView = [[VLCLibraryHomeViewBrowseCarouselContainerView alloc] init];
     [_containers addObject:self.browseView];
-    [self addContainerView:self.browseView toStackView:self.collectionsStackView];
+
+    [self updateAudioRecentsContainer];
 }
 
 - (BOOL)recentAudioMediaPresent
@@ -115,38 +169,126 @@
     return model.numberOfRecentAudioMedia > 0;
 }
 
-- (void)insertRecentItemsContainer:(NSView<VLCLibraryHomeViewContainerView> *)container
-                          atIndex:(NSUInteger)index
-{
-    // The Actions view precedes the library rows.
-    [self.collectionsStackView insertArrangedSubview:container atIndex:index + 1];
-    [self setupContainerView:container withStackView:_collectionsStackView];
-    [_containers insertObject:container atIndex:index];
-}
-
 - (void)removeRecentItemsContainer:(NSView<VLCLibraryHomeViewContainerView> *)container
 {
-    [self.collectionsStackView removeConstraints:container.constraintsWithSuperview];
-    [self.collectionsStackView removeArrangedSubview:container];
-    [container removeFromSuperview];
+    NSStackView * const stackView = self.collectionsStackView;
+    if (stackView != nil && [stackView.arrangedSubviews containsObject:container]) {
+        [stackView removeConstraints:container.constraintsWithSuperview];
+        [stackView removeArrangedSubview:container];
+        [container removeFromSuperview];
+    }
     [container disconnect];
     [_containers removeObject:container];
 }
 
-- (void)audioRecentsChanged:(NSNotification *)notification
+- (void)audioRecentsChanged:(__unused NSNotification *)notification
+{
+    [self updateVisibleSections];
+}
+
+- (void)updateAudioRecentsContainer
 {
     const BOOL shouldShowAudioRecentsContainer = [self recentAudioMediaPresent];
     const BOOL audioRecentsContainerPresent = self.audioRecentsView != nil;
 
     if (audioRecentsContainerPresent == shouldShowAudioRecentsContainer) {
         return;
-    } else if (shouldShowAudioRecentsContainer) {
+    }
+    if (shouldShowAudioRecentsContainer) {
         _audioRecentsView = [[VLCLibraryHomeViewAudioCarouselContainerView alloc] init];
         self.audioRecentsView.audioLibrarySegment = VLCAudioLibraryRecentsSegment;
-        [self insertRecentItemsContainer:self.audioRecentsView atIndex:1];
+        // Keep the canonical container order: the video recents row comes first.
+        [_containers insertObject:self.audioRecentsView atIndex:1];
     } else {
         [self removeRecentItemsContainer:_audioRecentsView];
         _audioRecentsView = nil;
+    }
+}
+
+- (nullable NSView<VLCLibraryHomeViewContainerView> *)containerViewForSection:(VLCLibraryHomeSectionType)section
+{
+    switch (section) {
+        case VLCLibraryHomeSectionRecentlyWatched:
+            return self.recentsView;
+        case VLCLibraryHomeSectionRecentlyListened:
+            return self.audioRecentsView;
+        case VLCLibraryHomeSectionRecentlyAddedVideos:
+            return self.recentlyAddedVideosView;
+        case VLCLibraryHomeSectionRecentlyAddedMusic:
+            return self.recentlyAddedAudioView;
+        case VLCLibraryHomeSectionBrowse:
+            return self.browseView;
+        case VLCLibraryHomeSectionVideoLibrary:
+            return [self containerViewForGroup:VLCMediaLibraryParentGroupTypeVideoLibrary];
+    }
+    return nil;
+}
+
+- (NSArray<NSView<VLCLibraryHomeViewContainerView> *> *)orderedEnabledContainers
+{
+    NSMutableArray<NSView<VLCLibraryHomeViewContainerView> *> * const containers = [NSMutableArray array];
+    for (NSNumber * const section in VLCLibraryHomeSection.allSections) {
+        if (![VLCLibraryHomeSection isSectionEnabled:section.unsignedIntegerValue]) {
+            continue;
+        }
+        NSView<VLCLibraryHomeViewContainerView> * const container =
+            [self containerViewForSection:section.unsignedIntegerValue];
+        if (container != nil) {
+            [containers addObject:container];
+        }
+    }
+    return containers;
+}
+
+- (void)detachContainerView:(NSView<VLCLibraryHomeViewContainerView> *)container
+{
+    NSStackView * const stackView = self.collectionsStackView;
+    if (stackView == nil) {
+        return;
+    }
+    if (container.constraintsWithSuperview.count > 0) {
+        [stackView removeConstraints:container.constraintsWithSuperview];
+    }
+    [stackView removeArrangedSubview:container];
+    [container removeFromSuperview];
+}
+
+- (void)updateVisibleSections
+{
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf updateVisibleSections];
+        });
+        return;
+    }
+
+    NSStackView * const stackView = self.collectionsStackView;
+    if (stackView == nil) {
+        return;
+    }
+
+    [self updateAudioRecentsContainer];
+    NSArray<NSView<VLCLibraryHomeViewContainerView> *> * const desired = [self orderedEnabledContainers];
+
+    // Detach containers whose section is disabled (or whose content vanished).
+    for (NSView * const view in stackView.arrangedSubviews.copy) {
+        if (view == self.customizationView || view == self.actionsView) {
+            continue;
+        }
+        if (![desired containsObject:(NSView<VLCLibraryHomeViewContainerView> *)view]) {
+            [self detachContainerView:(NSView<VLCLibraryHomeViewContainerView> *)view];
+        }
+    }
+
+    // Attach the enabled containers in presentation order, after the chrome rows.
+    NSUInteger index = [stackView.arrangedSubviews indexOfObject:self.actionsView] + 1;
+    for (NSView<VLCLibraryHomeViewContainerView> * const container in desired) {
+        if ([stackView.arrangedSubviews indexOfObject:container] == NSNotFound) {
+            [stackView insertArrangedSubview:container atIndex:index];
+            [self setupContainerView:container withStackView:stackView];
+        }
+        index = [stackView.arrangedSubviews indexOfObject:container] + 1;
     }
 }
 
@@ -284,14 +426,13 @@
                                forOrientation:NSLayoutConstraintOrientationVertical];
 
     for (NSView * const view in _collectionsStackView.arrangedSubviews.copy) {
+        [_collectionsStackView removeArrangedSubview:view];
         [view removeFromSuperview];
     }
 
+    [self addView:self.customizationView toStackView:collectionsStackView];
     [self addView:self.actionsView toStackView:collectionsStackView];
-
-    for (NSView<VLCLibraryHomeViewContainerView> * const containerView in _containers) {
-        [self addContainerView:containerView toStackView:_collectionsStackView];
-    }
+    [self updateVisibleSections];
 }
 
 - (void)setCollectionViewItemSize:(NSSize)collectionViewItemSize
@@ -370,6 +511,14 @@
     NSView<VLCLibraryHomeViewVideoContainerView, VLCLibraryItemPresentingCapable> * const containerView =
         (NSView<VLCLibraryHomeViewVideoContainerView, VLCLibraryItemPresentingCapable> *)[self containerViewForGroup:VLCMediaLibraryParentGroupTypeVideoLibrary];
     if (containerView == nil) {
+        return;
+    }
+
+    // If the video library section is hidden on Home, fall back to the full
+    // video library segment so the item is still presented somewhere visible.
+    if (![self.collectionsStackView.arrangedSubviews containsObject:containerView]) {
+        [VLCMain.sharedInstance.libraryWindow.splitViewController.navSidebarViewController
+            selectSegment:VLCLibraryVideoSegmentType];
         return;
     }
 

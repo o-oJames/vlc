@@ -121,6 +121,15 @@ static inline const lt::file_storage &TorrentFiles(const lt::torrent_info &ti)
 #endif
 }
 
+/* Canonical info-hash used as the session map key and for alert lookup. A
+ * magnet carries the v1 hash (btih); for a hybrid torrent get_best() would
+ * return v2, so keying the map by the magnet hash but looking up alerts by
+ * get_best() would miss. Prefer v1 whenever present, consistently. */
+static inline lt::sha1_hash CanonicalHash(const lt::info_hash_t &ih)
+{
+    return ih.has_v1() ? ih.v1 : ih.get_best();
+}
+
 /* torrent_status::pieces became a typed bitfield in libtorrent 2.0. */
 static inline bool StatusHavePiece(const lt::torrent_status &st, int piece)
 {
@@ -315,7 +324,6 @@ vlc_module_begin()
         change_string_list(proxy_type_values, proxy_type_texts)
     add_string("torrent-proxy-host", "", PROXYHOST_TEXT, PROXYHOST_LONGTEXT)
     add_integer("torrent-proxy-port", 1080, PROXYPORT_TEXT, PROXYPORT_LONGTEXT)
-        change_integer_range(1, 65535)
     add_string("torrent-proxy-username", "", PROXYUSER_TEXT, PROXYUSER_LONGTEXT)
     add_password("torrent-proxy-password", "", PROXYPASS_TEXT, PROXYPASS_LONGTEXT)
     add_bool("torrent-proxy-trackers", true, PROXYTRACKERS_TEXT, PROXYTRACKERS_LONGTEXT)
@@ -361,7 +369,7 @@ struct TorrentEntry
     lt::torrent_handle handle;
     unsigned refs = 0; /* number of open accesses */
     int num_files = 0;
-    unsigned keep_refs = 0; /* open accesses that want to keep the data on disk */
+    bool keep_data = false; /* sticky: an access wanted the payload kept on disk */
     unsigned paused_refs = 0; /* open accesses that paused playback */
     std::map<lt::file_index_t, unsigned> open_files;
     std::map<int, unsigned> deadline_users; /* per-piece deadline refcount */
@@ -587,7 +595,7 @@ struct Session
                 continue;
             }
             const lt::sha1_hash hash = it->first;
-            if (!memory && entry.keep_refs > 0)
+            if (!memory && entry.keep_data)
             {
                 /* Flush the write cache first so the resume bitfield does not
                  * reference pieces that are still only in RAM. */
@@ -639,7 +647,7 @@ struct Session
             {
                 if (lt::read_piece_alert *rpa = lt::alert_cast<lt::read_piece_alert>(a))
                 {
-                    auto it = torrents.find(rpa->handle.info_hashes().get_best());
+                    auto it = torrents.find(CanonicalHash(rpa->handle.info_hashes()));
                     if (it == torrents.end())
                         continue;
                     TorrentEntry &entry = *it->second;
@@ -658,14 +666,14 @@ struct Session
                 else if (lt::save_resume_data_alert *sra =
                              lt::alert_cast<lt::save_resume_data_alert>(a))
                 {
-                    const lt::sha1_hash hash = sra->params.info_hashes.get_best();
+                    const lt::sha1_hash hash = CanonicalHash(sra->params.info_hashes);
                     if (dying.erase(hash) > 0)
                         SaveResumeFile(ResumeCachePath(hash), sra->params);
                 }
                 else if (lt::save_resume_data_failed_alert *sfa =
                              lt::alert_cast<lt::save_resume_data_failed_alert>(a))
                 {
-                    dying.erase(sfa->handle.info_hashes().get_best());
+                    dying.erase(CanonicalHash(sfa->handle.info_hashes()));
                 }
                 else if (lt::socks5_alert *sa =
                              lt::alert_cast<lt::socks5_alert>(a))
@@ -1098,9 +1106,17 @@ static int Control(stream_t *access, int query, va_list args)
             *va_arg(args, bool *) = false;
             break;
         case STREAM_CAN_PAUSE:
-        case STREAM_CAN_CONTROL_PACE:
         case STREAM_CAN_DOWNLOAD:
             *va_arg(args, bool *) = true;
+            break;
+        case STREAM_CAN_CONTROL_PACE:
+            /* Reads block until the needed pieces arrive from the swarm, so
+             * the source pace is dictated by data availability, not by VLC.
+             * Claiming pace control lets the playback clock free-run while a
+             * read is blocked (e.g. after a seek), advancing the position bar
+             * over a frozen picture. Report no pace control so the input uses
+             * the demux PCR clock and rebuffers instead. */
+            *va_arg(args, bool *) = false;
             break;
         case STREAM_GET_SIZE:
             *va_arg(args, uint64_t *) = sys->size;
@@ -1357,8 +1373,6 @@ static void ReleaseTorrent(access_sys_t *sys)
     if (it != entry.open_files.end() && --it->second == 0)
         entry.open_files.erase(it);
 
-    if (sys->keep_vote && entry.keep_refs > 0)
-        entry.keep_refs--;
     if (sys->paused && entry.paused_refs > 0)
         entry.paused_refs--;
 
@@ -1453,15 +1467,15 @@ static int Open(vlc_object_t *obj)
          * is written to disk, so the metadata cache is neither read nor
          * written. */
         if (!memory)
-            cache_path = MetadataCachePath(params.info_hashes.get_best());
+            cache_path = MetadataCachePath(CanonicalHash(params.info_hashes));
         if (!cache_path.empty())
         {
             lt::error_code cec;
             lt::add_torrent_params cached =
                 lt::load_torrent_file(cache_path, cec, {});
             if (!cec && cached.ti
-                && cached.ti->info_hashes().get_best()
-                       == params.info_hashes.get_best())
+                && CanonicalHash(cached.ti->info_hashes())
+                       == CanonicalHash(params.info_hashes))
                 params.ti = std::move(cached.ti);
         }
     }
@@ -1511,8 +1525,8 @@ static int Open(vlc_object_t *obj)
     const std::string save_path = vlc_torrent_cache::SavePath(VLC_OBJECT(access));
     params.save_path = save_path;
 
-    const lt::sha1_hash hash = is_magnet ? params.info_hashes.get_best()
-                                         : params.ti->info_hashes().get_best();
+    const lt::sha1_hash hash = is_magnet ? CanonicalHash(params.info_hashes)
+                                         : CanonicalHash(params.ti->info_hashes());
 
     /* Reload resume data (partial download state) to avoid re-checking and
      * re-downloading data already on disk. Only meaningful for disk-backed
@@ -1527,7 +1541,7 @@ static int Open(vlc_object_t *obj)
                                   std::istreambuf_iterator<char>());
             lt::error_code rec;
             lt::add_torrent_params rp = lt::read_resume_data(buf, rec);
-            if (!rec && rp.info_hashes.get_best() == hash
+            if (!rec && CanonicalHash(rp.info_hashes) == hash
                 && rp.save_path == save_path)
             {
                 if (params.ti)
@@ -1640,7 +1654,7 @@ static int Open(vlc_object_t *obj)
         sys->keep_vote = cache_resolution == 0
             && var_InheritBool(access, "torrent-keep-download");
         if (sys->keep_vote)
-            sys->entry->keep_refs++;
+            sys->entry->keep_data = true;
         if (was_empty)
             s.SetDiscovery(true);
         registered = true;

@@ -483,6 +483,8 @@ modules/gui/macosx/library/audio-library/VLCLibraryMusicCompactCarouselCollectio
 modules/gui/macosx/library/audio-library/VLCLibraryMusicViewController.m
 modules/gui/macosx/library/history-library/VLCLibraryHistorySection.m
 modules/gui/macosx/library/history-library/VLCLibraryHistoryViewController.m
+modules/gui/macosx/library/home-library/VLCLibraryHomeSection.m
+modules/gui/macosx/library/home-library/VLCLibraryHomeViewCustomizationController.m
 modules/gui/macosx/library/home-library/VLCLibraryHomeViewSectionHeaderView.m
 modules/gui/macosx/library/media-source/VLCMediaSource.h
 modules/gui/macosx/library/media-source/VLCMediaSource.m

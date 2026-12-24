@@ -35,6 +35,7 @@ VLCMacOSXTests_SOURCES = \
 	gui/macosx/tests/VLCLibraryHomeBrowseCarouselTest.m \
 	gui/macosx/tests/VLCLibraryHomeMediaDataSourceTest.m \
 	gui/macosx/tests/VLCLibraryHomeViewStackViewControllerTest.m \
+	gui/macosx/tests/VLCLibraryHomeSectionTest.m \
 	gui/macosx/tests/VLCLibraryHomeVideoCarouselLayoutTest.m \
 	gui/macosx/tests/VLCLibraryHomeVideoCarouselTest.m \
 	gui/macosx/tests/VLCLibraryHomeVideoDataSourceTest.m \
@@ -86,6 +87,8 @@ VLCMacOSXTests_SOURCES = \
 	gui/macosx/library/VLCLibraryMediaGroupDescriptor.m \
 	gui/macosx/library/home-library/VLCLibraryHomeViewRecentlyAddedCarouselContainerView.m \
 	gui/macosx/library/home-library/VLCLibraryHomeViewStackViewController.m \
+	gui/macosx/library/home-library/VLCLibraryHomeSection.m \
+	gui/macosx/library/home-library/VLCLibraryHomeViewCustomizationController.m \
 	gui/macosx/library/home-library/VLCLibraryHomeViewBrowseCarouselContainerView.m \
 	gui/macosx/library/home-library/VLCLibraryHomeViewBrowseCarouselItemCell.m \
 	gui/macosx/library/home-library/VLCLibraryHomeViewBrowseCarouselItemView.m \
@@ -209,6 +212,7 @@ macosx_gui_xctest_shard_3 = \
 	VLCLibraryHomeVideoCarouselTest \
 	VLCLibraryHomeVideoDataSourceTest \
 	VLCLibraryHomeViewStackViewControllerTest \
+	VLCLibraryHomeSectionTest \
 	VLCLibraryModelTest \
 	VLCLibraryModelTitlesTest \
 	VLCLibraryHomeBrowseCarouselTest \

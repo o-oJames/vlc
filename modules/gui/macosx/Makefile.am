@@ -304,6 +304,10 @@ libmacosx_plugin_la_SOURCES = \
 	gui/macosx/library/home-library/VLCLibraryHomeViewStackViewController.h \
 	gui/macosx/library/home-library/VLCLibraryHomeViewStackViewController.m \
 	gui/macosx/library/home-library/VLCLibraryHomeViewContainerView.h \
+	gui/macosx/library/home-library/VLCLibraryHomeSection.h \
+	gui/macosx/library/home-library/VLCLibraryHomeSection.m \
+	gui/macosx/library/home-library/VLCLibraryHomeViewCustomizationController.h \
+	gui/macosx/library/home-library/VLCLibraryHomeViewCustomizationController.m \
 	gui/macosx/library/home-library/VLCLibraryHomeViewController.h \
 	gui/macosx/library/home-library/VLCLibraryHomeViewController.m \
 	gui/macosx/library/home-library/VLCLibraryHomeViewVideoContainerView.h \

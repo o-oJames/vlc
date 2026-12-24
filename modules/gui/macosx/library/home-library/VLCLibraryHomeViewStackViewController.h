@@ -48,8 +48,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) VLCLibraryHomeViewRecentlyAddedCarouselContainerView *recentlyAddedVideosView;
 @property (readonly) VLCLibraryHomeViewRecentlyAddedCarouselContainerView *recentlyAddedAudioView;
 @property (readonly) VLCLibraryHomeViewBrowseCarouselContainerView *browseView;
+@property (readonly) NSView *customizationView;
 
 - (void)reloadData;
+// Re-reads the enabled Home sections and syncs the stack view accordingly.
+- (void)updateVisibleSections;
 - (void)connectContainers;
 - (void)disconnectContainers;
 
