@@ -27,10 +27,19 @@
  *   magnet:?xt=urn:btih:<info hash>[&...]&file=<file index>
  *
  * Playback is progressive ("on air"): reads only wait for the pieces they
- * need, so playback starts as soon as the first pieces arrive. A deadline
- * window ahead of the read position keeps the download sequential, and the
- * last pieces of the file are prefetched early since container indexes (MP4
- * moov, MKV cues, AVI index) usually sit at the end.
+ * need, so playback starts as soon as the first pieces arrive.
+ *
+ * Download focus follows the playback position:
+ *  - A play window ahead of the read position covers a fixed playback
+ *    duration ("torrent-buffer-window", converted to bytes with the media
+ *    bitrate). Its pieces carry urgent, position-ordered deadlines, so the
+ *    swarm always works on what is needed to keep playing, including right
+ *    after a seek.
+ *  - Only once that window is fully downloaded does the focus shift to the
+ *    rest of the content: the tail of the file (container indexes: MP4 moov,
+ *    MKV cues, AVI index) and the next media file of the playlist. As soon as
+ *    playback eats into the window again, the background work is dropped and
+ *    every request goes back to the play window.
  *
  * Loading feedback:
  *  - While a read is blocked waiting for data, a cancellable progress dialog
@@ -48,8 +57,9 @@
  *    the warm swarm, the piece cache and the on-disk data instead of tearing
  *    everything down and starting over.
  *  - While a file plays, the next media file of the torrent is downloaded in
- *    the background at low priority, with its head and tail prefetched, so it
- *    is ready to play almost immediately when reached.
+ *    the background at low priority, with its head and tail prefetched once
+ *    the play window is full, so it is ready to play almost immediately when
+ *    reached without ever slowing down the current playback.
  *  - Resume data is saved when a torrent is discarded (when keeping data) and
  *    reloaded on the next open, avoiding a full re-check / re-download.
  *  - Trackers are all announced in parallel and peer connection ramp-up is
@@ -260,6 +270,14 @@ static void SaveResumeFile(const std::string &path,
     "but uses memory proportional to the file size and downloads the " \
     "data again on each playback.")
 
+#define BUFFERWINDOW_TEXT N_("Playback buffer window (seconds)")
+#define BUFFERWINDOW_LONGTEXT N_( \
+    "How much media, in seconds, must be downloaded ahead of the current " \
+    "playback position before the download focus may move to other parts of " \
+    "the torrent (end of the file, next playlist file). While this window is " \
+    "incomplete, the whole download is focused on the pieces needed to keep " \
+    "playing.")
+
 #define CACHERES_TEXT N_("Cache resolution")
 #define CACHERES_LONGTEXT N_( \
     "When caching to disk, transcode the media to this height and keep only " \
@@ -279,6 +297,8 @@ vlc_module_begin()
     add_bool("torrent-keep-download", true, KEEP_TEXT, KEEP_LONGTEXT)
     add_bool("torrent-memory-only", false, MEMORY_TEXT, MEMORY_LONGTEXT)
     add_integer("torrent-cache-resolution", 0, CACHERES_TEXT, CACHERES_LONGTEXT)
+    add_integer_with_range("torrent-buffer-window", 20, 1, 300,
+                           BUFFERWINDOW_TEXT, BUFFERWINDOW_LONGTEXT)
     /* Proxy settings moved to Advanced -> Network -> Proxy (global "proxy-*"
      * options). Keep the old keys registered as obsolete so existing saved
      * values can still be read as a fallback below. */
@@ -296,10 +316,33 @@ vlc_module_end()
 
 namespace {
 
-/* Amount of data to request ahead of the current read position. */
+/* Play window: the pieces ahead of the read position that must be downloaded
+ * before any other part of the torrent gets download focus. Its size is a
+ * playback duration (torrent-buffer-window) converted to bytes with the media
+ * bitrate; READAHEAD_BYTES is the fallback used until the duration is known.
+ * The piece and byte bounds keep the window sane for both tiny and huge piece
+ * sizes, and for very low or very high bitrates. */
 constexpr size_t READAHEAD_BYTES = 8 * 1024 * 1024;
-constexpr int READAHEAD_MIN = 4;   /* pieces */
-constexpr int READAHEAD_MAX = 64;  /* pieces */
+constexpr uint64_t PLAY_WINDOW_MIN_BYTES = 2 * 1024 * 1024;
+constexpr uint64_t PLAY_WINDOW_MAX_BYTES = 64 * 1024 * 1024;
+constexpr int PLAY_WINDOW_MIN_PIECES = 4;
+constexpr int PLAY_WINDOW_MAX_PIECES = 128;
+
+/* Deadline spacing inside the play window: every piece of the window is
+ * urgent, ordered by its distance from the read position. */
+constexpr int PLAY_DEADLINE_STEP_MS = 50;
+constexpr int PLAY_DEADLINE_MAX_MS =
+    PLAY_WINDOW_MAX_PIECES * PLAY_DEADLINE_STEP_MS;
+
+/* Background work (file tail, next media file) starts only once the play
+ * window is complete, and its deadlines always sit behind the window ones. */
+constexpr int BG_DEADLINE_BASE_MS = PLAY_DEADLINE_MAX_MS + 2000;
+constexpr int BG_DEADLINE_STEP_MS = 150;
+
+/* Re-evaluation intervals: the focus state (cheap, done on every availability
+ * poll) and the window size (needs the media duration, refreshed rarely). */
+constexpr int FOCUS_INTERVAL_MS = 250;
+constexpr int WINDOW_INTERVAL_MS = 1000;
 
 /* Tail prefetch: container indexes usually sit at the end of the file. */
 constexpr size_t TAIL_BYTES = 2 * 1024 * 1024;
@@ -329,6 +372,17 @@ struct PieceBuffer
     bool error = false; /* the disk read failed */
 };
 
+/* Deadline claims held on a piece. Play-window claims are urgent, background
+ * claims (file tail, next media file) are lazy; they are counted separately so
+ * an urgent deadline always wins over a lazy one, and dropping one kind never
+ * cancels the other. */
+struct DeadlineUsers
+{
+    unsigned play = 0;
+    unsigned background = 0;
+    int background_ms = 0;
+};
+
 /* State shared by every access reading from the same torrent. */
 struct TorrentEntry
 {
@@ -338,10 +392,9 @@ struct TorrentEntry
     bool keep_data = false; /* sticky: an access wanted the payload kept on disk */
     unsigned paused_refs = 0; /* open accesses that paused playback */
     std::map<lt::file_index_t, unsigned> open_files;
-    std::map<int, unsigned> deadline_users; /* per-piece deadline refcount */
+    std::map<int, DeadlineUsers> deadline_users; /* per-piece deadline claims */
     std::map<lt::piece_index_t, PieceBuffer> cache;
     std::set<lt::piece_index_t> pending; /* read_piece() requests in flight */
-    std::set<int> prefetch; /* background-prefetched pieces (next file) */
     std::chrono::steady_clock::time_point idle_since; /* refs dropped to 0 */
 };
 
@@ -788,9 +841,17 @@ struct access_sys_t
     int64_t offset = 0;  /* read position within the file */
     int piece_length = 0;
     int first_piece = 0, last_piece = 0; /* inclusive range of pieces covering the file */
-    int readahead = 0;
+    int readahead = 0; /* play window size, in pieces */
+    uint64_t window_bytes = 0; /* play window size, in bytes (buffer time) */
+    int buffer_seconds = 20; /* configured playback buffer window */
+    vlc_tick_t window_date = 0; /* last play-window sizing */
+    vlc_tick_t focus_date = 0; /* last download-focus evaluation */
+    bool background = false; /* background deadlines are currently applied */
+    std::set<int> bg_pieces; /* pieces claimed for background work */
     int deadline_first = 0, deadline_last = 0; /* half-open piece window */
     int tail_first = 0, tail_last = 0; /* half-open tail prefetch window */
+    int next_first = 0, next_last = 0; /* next media file head prefetch */
+    int next_tail_first = 0, next_tail_last = 0; /* next media file tail */
     vlc_tick_t last_publish = 0; /* last input-item state publication */
     std::string last_map; /* last published piece map, to avoid churn */
     lt::torrent_status status; /* cached status for availability checks */
@@ -904,30 +965,58 @@ static void PublishState(stream_t *access, access_sys_t *sys, bool force)
  * Piece fetching
  *****************************************************************************/
 /* Piece deadlines are shared by every access reading the torrent. Reference-
- * count them so one access moving its read window or closing does not cancel
- * pieces another access (or the tail/prefetch) still needs. Call with the
- * session mutex held. */
-static void AddDeadline(TorrentEntry &entry, int piece, int ms)
+ * count them, per kind, so one access moving its read window or closing does
+ * not cancel pieces another access still needs. Call with the session mutex
+ * held. */
+static void AddPlayDeadline(TorrentEntry &entry, int piece, int ms)
 {
-    unsigned &users = entry.deadline_users[piece];
-    if (users++ == 0)
+    entry.deadline_users[piece].play++;
+    /* Always (re)set the deadline: a background claim may have installed a
+     * lazy one on a piece the playback now needs. */
+    entry.handle.set_piece_deadline(lt::piece_index_t(piece), ms);
+}
+
+static void DropPlayDeadline(TorrentEntry &entry, int piece)
+{
+    auto it = entry.deadline_users.find(piece);
+    if (it == entry.deadline_users.end() || it->second.play == 0)
+        return;
+    if (--it->second.play > 0)
+        return;
+    if (it->second.background > 0)
+    {
+        /* Still wanted in the background: keep it, at the lazy deadline. */
+        entry.handle.set_piece_deadline(lt::piece_index_t(piece),
+                                        it->second.background_ms);
+        return;
+    }
+    entry.handle.reset_piece_deadline(lt::piece_index_t(piece));
+    entry.deadline_users.erase(it);
+}
+
+static void AddBackgroundDeadline(TorrentEntry &entry, int piece, int ms)
+{
+    DeadlineUsers &users = entry.deadline_users[piece];
+    users.background++;
+    users.background_ms = ms;
+    if (users.play == 0)
         entry.handle.set_piece_deadline(lt::piece_index_t(piece), ms);
 }
 
-static void DropDeadline(TorrentEntry &entry, int piece)
+static void DropBackgroundDeadline(TorrentEntry &entry, int piece)
 {
     auto it = entry.deadline_users.find(piece);
-    if (it == entry.deadline_users.end())
+    if (it == entry.deadline_users.end() || it->second.background == 0)
         return;
-    if (--it->second == 0)
-    {
-        entry.handle.reset_piece_deadline(lt::piece_index_t(piece));
-        entry.deadline_users.erase(it);
-    }
+    if (--it->second.background > 0 || it->second.play > 0)
+        return; /* still claimed, and the urgent deadline stays in charge */
+    entry.handle.reset_piece_deadline(lt::piece_index_t(piece));
+    entry.deadline_users.erase(it);
 }
 
-/* Sets deadlines on [cur, cur + readahead) so that libtorrent downloads the
- * pieces we are about to read first. Called with the session mutex held. */
+/* Moves the play window to [cur, cur + readahead): these are the pieces the
+ * playback needs next, and they get the earliest deadlines of the torrent.
+ * Called with the session mutex held. */
 static void UpdateDeadlines(access_sys_t *sys, int cur)
 {
     const int first = cur;
@@ -938,14 +1027,14 @@ static void UpdateDeadlines(access_sys_t *sys, int cur)
     TorrentEntry &entry = *sys->entry;
     for (int p = sys->deadline_first; p < sys->deadline_last; p++)
         if (p < first || p >= last)
-            DropDeadline(entry, p);
+            DropPlayDeadline(entry, p);
+    /* Only pieces entering the window need a deadline: libtorrent deadlines
+     * are absolute, so the pieces already in the window expire before the new
+     * ones and stay ahead of them in the download order. Re-setting them on
+     * every move would post one request per window piece per piece read. */
     for (int p = first; p < last; p++)
-    {
         if (p < sys->deadline_first || p >= sys->deadline_last)
-            AddDeadline(entry, p, (p - cur) * 100);
-        else
-            entry.handle.set_piece_deadline(lt::piece_index_t(p), (p - cur) * 100);
-    }
+            AddPlayDeadline(entry, p, (p - cur) * PLAY_DEADLINE_STEP_MS);
     sys->deadline_first = first;
     sys->deadline_last = last;
 }
@@ -1059,22 +1148,22 @@ static const lt::torrent_status &CachedStatus(access_sys_t *sys)
     return sys->status;
 }
 
-/* Number of bytes that can be read from the current offset without waiting
- * for the swarm. Used by the buffering demux filter to decide whether the
- * demuxer can run without blocking the input thread. */
-static uint64_t AvailableBytes(access_sys_t *sys)
+/* Bytes downloaded contiguously from the read position, stopping at the first
+ * missing piece or after "limit" bytes. */
+static uint64_t ContiguousBytes(const access_sys_t *sys,
+                                const lt::torrent_status &st, uint64_t limit)
 {
-    if (sys->offset >= sys->size)
+    if (sys->offset >= sys->size || limit == 0)
         return 0;
 
-    const lt::torrent_status &st = CachedStatus(sys);
     const int64_t pos = sys->file_offset + sys->offset;
     int piece = static_cast<int>(pos / sys->piece_length);
     size_t in_piece = static_cast<size_t>(pos % sys->piece_length);
     uint64_t avail = 0;
-    const uint64_t left = static_cast<uint64_t>(sys->size - sys->offset);
+    const uint64_t left = std::min<uint64_t>(
+        static_cast<uint64_t>(sys->size - sys->offset), limit);
 
-    while (piece <= sys->last_piece && avail < left && avail < AVAIL_SCAN_MAX)
+    while (piece <= sys->last_piece && avail < left)
     {
         if (!StatusHavePiece(st, piece))
             break;
@@ -1086,6 +1175,111 @@ static uint64_t AvailableBytes(access_sys_t *sys)
     return avail;
 }
 
+/* Number of bytes that can be read from the current offset without waiting
+ * for the swarm. Used by the buffering demux filter to decide whether the
+ * demuxer can run without blocking the input thread. */
+static uint64_t AvailableBytes(access_sys_t *sys)
+{
+    return ContiguousBytes(sys, CachedStatus(sys), AVAIL_SCAN_MAX);
+}
+
+/*****************************************************************************
+ * Download focus: the play window first, the rest of the content afterwards
+ *****************************************************************************/
+/* Sizes the play window so that it covers the configured playback duration,
+ * whatever the bitrate: a fixed byte window would mean seconds of buffer on a
+ * high-bitrate video and minutes on an audio track. Until the media duration
+ * is known, a fixed byte window is used instead. Called without the session
+ * mutex held: it takes the input item lock. */
+static void UpdatePlayWindow(stream_t *access, access_sys_t *sys)
+{
+    const vlc_tick_t now = vlc_tick_now();
+    if (sys->window_date != 0 &&
+        now - sys->window_date < VLC_TICK_FROM_MS(WINDOW_INTERVAL_MS))
+        return;
+    sys->window_date = now;
+
+    uint64_t bytes = READAHEAD_BYTES;
+    if (sys->size > 0 && access->p_input_item != nullptr)
+    {
+        const vlc_tick_t duration = input_item_GetDuration(access->p_input_item);
+        if (duration > 0)
+        {
+            const double seconds =
+                static_cast<double>(duration) / VLC_TICK_FROM_SEC(1);
+            const double rate = static_cast<double>(sys->size) / seconds;
+            bytes = static_cast<uint64_t>(rate * sys->buffer_seconds);
+        }
+    }
+    sys->window_bytes = std::clamp<uint64_t>(bytes, PLAY_WINDOW_MIN_BYTES,
+                                             PLAY_WINDOW_MAX_BYTES);
+    const uint64_t pieces = (sys->window_bytes + sys->piece_length - 1)
+                          / static_cast<uint64_t>(sys->piece_length);
+    sys->readahead = std::clamp<int>(static_cast<int>(pieces),
+                                     PLAY_WINDOW_MIN_PIECES,
+                                     PLAY_WINDOW_MAX_PIECES);
+}
+
+/* Applies or removes the background download focus: the tail of the current
+ * file (container indexes) and the head and tail of the next media file. Their
+ * deadlines are later than any play-window deadline, so they only use what the
+ * playback does not need. Called with the session mutex held. */
+static void SetBackground(stream_t *access, access_sys_t *sys, bool enable)
+{
+    if (enable == sys->background)
+        return;
+    sys->background = enable;
+    TorrentEntry &entry = *sys->entry;
+    msg_Dbg(access, "download focus on %s (play window %" PRIu64 " KiB, %d pieces)",
+            enable ? "the rest of the torrent" : "the playback position",
+            sys->window_bytes / 1024, sys->readahead);
+
+    if (!enable)
+    {
+        for (int p : sys->bg_pieces)
+            DropBackgroundDeadline(entry, p);
+        sys->bg_pieces.clear();
+        return;
+    }
+
+    int i = 0;
+    const auto claim = [&](int first, int last)
+    {
+        for (int p = first; p < last; p++, i++)
+        {
+            /* Ranges can overlap on short files: claim a piece only once. */
+            if (sys->bg_pieces.insert(p).second)
+                AddBackgroundDeadline(entry, p,
+                                      BG_DEADLINE_BASE_MS + i * BG_DEADLINE_STEP_MS);
+        }
+    };
+    claim(sys->tail_first, sys->tail_last);
+    claim(sys->next_first, sys->next_last);
+    claim(sys->next_tail_first, sys->next_tail_last);
+}
+
+/* Decides where the download goes: while the play window ahead of the current
+ * position is incomplete it has exclusive focus; once it is full, the rest of
+ * the content may use the swarm. Playback advancing (or a seek) eats into the
+ * window and takes the focus back. Called without the session mutex held: it
+ * queries the torrent status. */
+static void RefreshFocus(stream_t *access, access_sys_t *sys, bool force)
+{
+    const vlc_tick_t now = vlc_tick_now();
+    if (!force && sys->focus_date != 0 &&
+        now - sys->focus_date < VLC_TICK_FROM_MS(FOCUS_INTERVAL_MS))
+        return;
+    sys->focus_date = now;
+
+    const uint64_t left = sys->offset < sys->size
+        ? static_cast<uint64_t>(sys->size - sys->offset) : 0;
+    const uint64_t need = std::min(left, sys->window_bytes);
+    const uint64_t avail = ContiguousBytes(sys, CachedStatus(sys), need);
+
+    std::lock_guard<std::mutex> lock(sys->session->mutex);
+    SetBackground(access, sys, avail >= need);
+}
+
 static ssize_t Read(stream_t *access, void *buf, size_t len)
 {
     auto *sys = static_cast<access_sys_t *>(access->p_sys);
@@ -1093,6 +1287,10 @@ static ssize_t Read(stream_t *access, void *buf, size_t len)
     if (sys->offset >= sys->size)
         return 0; /* end of file */
     len = std::min<size_t>(len, sys->size - sys->offset);
+
+    /* Keep the download focused on what the playback needs next. */
+    UpdatePlayWindow(access, sys);
+    RefreshFocus(access, sys, false);
 
     auto *out = static_cast<uint8_t *>(buf);
     size_t done = 0;
@@ -1136,6 +1334,10 @@ static int Seek(stream_t *access, uint64_t offset)
     const int64_t pos = sys->file_offset + sys->offset;
     const int piece = static_cast<int>(pos / sys->piece_length);
     UpdateDeadlines(sys, piece);
+    /* The playback position moved: give the new window exclusive focus at
+     * once instead of waiting for the next availability check. */
+    SetBackground(access, sys, false);
+    sys->focus_date = 0;
     return VLC_SUCCESS;
 }
 
@@ -1171,6 +1373,10 @@ static int Control(stream_t *access, int query, va_list args)
             bool *eof = va_arg(args, bool *);
             *avail = AvailableBytes(sys);
             *eof = sys->offset >= sys->size;
+            /* The buffering demux filter polls this while it waits for data:
+             * it is also the tick that hands the focus to the background work
+             * once the play window fills up, even when no read is running. */
+            RefreshFocus(access, sys, false);
             break;
         }
         case STREAM_GET_SIZE:
@@ -1420,9 +1626,10 @@ static void ReleaseTorrent(access_sys_t *sys)
     TorrentEntry &entry = *sys->entry;
 
     for (int p = sys->deadline_first; p < sys->deadline_last; p++)
-        DropDeadline(entry, p);
-    for (int p = sys->tail_first; p < sys->tail_last; p++)
-        DropDeadline(entry, p);
+        DropPlayDeadline(entry, p);
+    for (int p : sys->bg_pieces)
+        DropBackgroundDeadline(entry, p);
+    sys->bg_pieces.clear();
 
     auto it = entry.open_files.find(sys->file);
     if (it != entry.open_files.end() && --it->second == 0)
@@ -1435,9 +1642,6 @@ static void ReleaseTorrent(access_sys_t *sys)
     {
         /* Stop downloading and let the torrent linger before it is discarded
          * (with resume data saved) by the alert thread. */
-        for (int p : entry.prefetch)
-            DropDeadline(entry, p);
-        entry.prefetch.clear();
         entry.idle_since = std::chrono::steady_clock::now();
     }
     else
@@ -1445,10 +1649,11 @@ static void ReleaseTorrent(access_sys_t *sys)
     UpdateFilePriorities(entry);
 }
 
-/* Sets low-urgency deadlines on the head and tail of the next media file so it
- * is ready to play when the playlist reaches it. Called with the mutex held. */
-static void PrefetchNextFile(access_sys_t *sys, const lt::file_storage &files,
-                             int file_idx)
+/* Records the head and tail piece ranges of the next media file, prefetched in
+ * the background (see SetBackground) so it is ready to play when the playlist
+ * reaches it. */
+static void SetNextFileRanges(access_sys_t *sys, const lt::file_storage &files,
+                              int file_idx)
 {
     const int next = NextMediaFile(files, file_idx);
     if (next < 0)
@@ -1463,24 +1668,14 @@ static void PrefetchNextFile(access_sys_t *sys, const lt::file_storage &files,
     const int last = static_cast<int>((off + size - 1) / pl);
 
     const int head_count = std::clamp(
-        static_cast<int>(PREFETCH_HEAD_BYTES / pl), 1, READAHEAD_MAX);
+        static_cast<int>(PREFETCH_HEAD_BYTES / pl), 1, PLAY_WINDOW_MAX_PIECES);
     const int tail_count = std::clamp(
         static_cast<int>(TAIL_BYTES / pl), TAIL_MIN, TAIL_MAX);
-    const int tail_first = std::max(first, last + 1 - tail_count);
 
-    TorrentEntry &entry = *sys->entry;
-    int i = 0;
-    for (int p = first; p < std::min(first + head_count, last + 1); p++, i++)
-    {
-        AddDeadline(entry, p, 2000 + i * 150);
-        entry.prefetch.insert(p);
-    }
-    i = 0;
-    for (int p = tail_first; p <= last; p++, i++)
-    {
-        AddDeadline(entry, p, 3000 + i * 150);
-        entry.prefetch.insert(p);
-    }
+    sys->next_first = first;
+    sys->next_last = std::min(first + head_count, last + 1);
+    sys->next_tail_first = std::max(first, last + 1 - tail_count);
+    sys->next_tail_last = last + 1;
 }
 
 static int Open(vlc_object_t *obj)
@@ -1498,6 +1693,9 @@ static int Open(vlc_object_t *obj)
         || var_InheritBool(access, "torrent-memory-only");
     int cache_resolution =
         static_cast<int>(var_InheritInteger(access, "torrent-cache-resolution"));
+    const int buffer_seconds = std::clamp<int>(
+        static_cast<int>(var_InheritInteger(access, "torrent-buffer-window")),
+        1, 300);
     if (!vlc_torrent_cache::ValidHeight(cache_resolution) || memory)
         cache_resolution = 0;
 
@@ -1809,9 +2007,8 @@ static int Open(vlc_object_t *obj)
         sys->last_piece = sys->size > 0
             ? static_cast<int>((sys->file_offset + sys->size - 1) / sys->piece_length)
             : sys->first_piece;
-        sys->readahead = std::clamp(
-            static_cast<int>(READAHEAD_BYTES / sys->piece_length),
-            READAHEAD_MIN, READAHEAD_MAX);
+        sys->buffer_seconds = buffer_seconds;
+        UpdatePlayWindow(access, sys);
         const int tail_count = std::clamp(
             static_cast<int>(TAIL_BYTES / sys->piece_length),
             TAIL_MIN, TAIL_MAX);
@@ -1825,16 +2022,17 @@ static int Open(vlc_object_t *obj)
             UpdateFilePriorities(*sys->entry);
 
             /* Start downloading right away, without waiting for the first
-             * read: the head window for playback, plus the file tail (at a
-             * lower urgency) for container indexes. */
+             * read, but only the play window: the file tail and the next media
+             * file are fetched later, once that window is complete, so nothing
+             * competes with the start of playback. A demuxer that needs the
+             * container index reads it through the stream anyway, which moves
+             * the play window there. */
             UpdateDeadlines(sys, sys->first_piece);
-            for (int p = sys->tail_first; p < sys->tail_last; p++)
-                AddDeadline(*sys->entry, p, 1000 + (p - sys->tail_first) * 200);
 
-            /* Pre-load the next media file in the background (not when only
-             * caching the current file at a reduced resolution). */
+            /* Ranges for the background prefetch of the next media file (not
+             * when only caching the current file at a reduced resolution). */
             if (cache_resolution == 0)
-                PrefetchNextFile(sys, files, static_cast<int>(file_idx));
+                SetNextFileRanges(sys, files, static_cast<int>(file_idx));
         }
 
         msg_Dbg(obj, "streaming file \"%s\" (%" PRId64 " bytes) from torrent",
