@@ -273,6 +273,9 @@ enum stream_query_e
     STREAM_GET_TAGS,                        /**< arg1=(const block_t **) res=can fail */
     STREAM_GET_TYPE,                        /**< arg1=(int*) res=can fail */
 
+    STREAM_GET_AVAILABLE,                   /**< arg1=(uint64_t*) arg2=(bool*) res=can fail
+                                                 Number of bytes readable without blocking, and end-of-stream flag. */
+
     STREAM_SET_PAUSE_STATE = 0x200,         /**< arg1=(bool) res=can fail */
     STREAM_SET_TITLE,                       /**< arg1=(int) res=can fail */
     STREAM_SET_SEEKPOINT,                   /**< arg1=(int) res=can fail */

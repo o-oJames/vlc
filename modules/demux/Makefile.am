@@ -568,6 +568,9 @@ demux_PLUGINS += libnoseek_plugin.la
 libtorrent_cache_plugin_la_SOURCES = demux/filter/torrent_cache.c
 demux_PLUGINS += libtorrent_cache_plugin.la
 
+libtorrent_buffering_plugin_la_SOURCES = demux/filter/torrent_buffering.c
+demux_PLUGINS += libtorrent_buffering_plugin.la
+
 libdemux_mock_plugin_la_SOURCES = demux/mock.c
 libdemux_mock_plugin_la_CPPFLAGS = $(AM_CPPFLAGS)
 libdemux_mock_plugin_la_LDFLAGS = $(AM_LDFLAGS) $(demux_RPATH)

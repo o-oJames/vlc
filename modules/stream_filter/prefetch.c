@@ -384,6 +384,15 @@ static int Control(stream_t *stream, int query, va_list args)
                 return VLC_EGENERIC;
             *va_arg(args, char **) = strdup(sys->content_type);
             return VLC_SUCCESS;
+        case STREAM_GET_AVAILABLE:
+        {
+            uint64_t *avail = va_arg(args, uint64_t *);
+            bool *eof = va_arg(args, bool *);
+            vlc_mutex_lock(&sys->lock);
+            *avail = BufferLevel(stream, eof);
+            vlc_mutex_unlock(&sys->lock);
+            break;
+        }
         case STREAM_GET_SIGNAL:
         case STREAM_GET_TAGS:
         case STREAM_GET_TYPE:

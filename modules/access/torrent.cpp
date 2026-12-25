@@ -1791,6 +1791,27 @@ static int Open(vlc_object_t *obj)
         access->pf_read = Read;
         access->pf_seek = Seek;
         access->pf_control = Control;
+
+        /* Keep the input thread responsive while pieces download. The
+         * demuxer would otherwise block reading the current position,
+         * delaying any seek until that read finishes (old content keeps
+         * playing meanwhile). The buffering filter reports buffering
+         * instead of blocking, so a seek is processed immediately and the
+         * loading indicator shows until the new position is available. */
+        if (!access->b_preparsing)
+        {
+            char *chain = var_GetNonEmptyString(vlc_object_parent(access),
+                                                    "demux-filter");
+            std::string filters = "torrent_buffering";
+            if (chain != nullptr)
+            {
+                filters += ":";
+                filters += chain;
+                free(chain);
+            }
+            var_SetString(vlc_object_parent(access), "demux-filter",
+                          filters.c_str());
+        }
         PublishState(access, sys, true);
         return VLC_SUCCESS;
     }
