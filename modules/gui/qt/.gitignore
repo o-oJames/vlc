@@ -1,2 +1,22 @@
 resources.cpp
 ui/*.h
+
+# Qt6/QML build intermediates (in-tree builds)
+/assets.cpp
+/shaders/shaders.cpp
+**/qml/**/*.cpp
+**/qmlassets.cpp
+**/qmlcache_loader.cpp
+**/qmltyperegistrations.cpp
+**/qmldir
+**/qmldir.qrc
+**/res.qrc
+**/qmlcachegen.rsp
+**/plugins.qmltypes
+**/*.stamp
+/test_*
+# Root-level QML symlink copies made by qmlsymlinkfiles (keep real tests/ sources)
+*/*.qml
+!tests/*.qml
+/shaders/shaders.qrc
+/qmlimportdir/
