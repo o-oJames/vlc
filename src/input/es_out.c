@@ -1130,6 +1130,13 @@ static void EsOutChangePause(es_out_sys_t *p_sys, bool b_paused, vlc_tick_t i_da
 
     if( b_was_paused != b_is_paused )
         EsOutChangeOutputPause(p_sys, b_is_paused, i_date);
+    else if( b_paused )
+    {
+        /* The outputs are already paused by rebuffering. Record the date of
+         * this pause anyway: it is the reference used for the clock origin
+         * when buffering ends and for the shift applied on resume. */
+        p_sys->i_pause_date = i_date;
+    }
 }
 
 static void EsOutChangeRebuffer(es_out_sys_t *p_sys, bool b_rebuffering, vlc_tick_t i_date)

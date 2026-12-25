@@ -114,6 +114,10 @@
                                name:VLCPlayerStateChanged
                              object:nil];
     [notificationCenter addObserver:self
+                           selector:@selector(playerStateUpdated:)
+                               name:VLCPlayerBufferChanged
+                             object:nil];
+    [notificationCenter addObserver:self
                            selector:@selector(updatePlaybackControls:)
                                name:VLCPlayerCurrentMediaItemChanged
                              object:nil];
@@ -528,9 +532,13 @@
 - (void)playerStateUpdated:(NSNotification *)aNotification
 {
     const enum vlc_player_state state = _playerController.playerState;
-    if (state == VLC_PLAYER_STATE_STARTED) {
-        // Opening / buffering (e.g. a torrent file still downloading): show a
-        // loading spinner on the play button instead of the play icon.
+    // Opening, or rebuffering while playing (e.g. a torrent seek to a part
+    // that is not downloaded yet): show a loading spinner on the play button.
+    // A paused player always shows the play icon, even while it buffers.
+    const BOOL buffering =
+        state == VLC_PLAYER_STATE_STARTED ||
+        (state == VLC_PLAYER_STATE_PLAYING && _playerController.bufferFill < 1.);
+    if (buffering) {
         [self updatePlayButtonWithLoadingState];
     } else if (state == VLC_PLAYER_STATE_PLAYING) {
         [self updatePlayButtonWithPauseState];

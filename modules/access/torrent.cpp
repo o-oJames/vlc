@@ -317,6 +317,11 @@ constexpr int RESUME_SAVE_TIMEOUT_SECONDS = 10;
 /* Minimum interval between input-item state publications. */
 constexpr int PUBLISH_INTERVAL_MS = 500;
 
+/* Freshness of the torrent status used for read-availability checks. */
+constexpr int STATUS_CACHE_MS = 100;
+/* Upper bound of the piece walk done by AvailableBytes(). */
+constexpr uint64_t AVAIL_SCAN_MAX = 8 * 1024 * 1024;
+
 /* A piece fetched from the libtorrent disk thread. */
 struct PieceBuffer
 {
@@ -788,6 +793,8 @@ struct access_sys_t
     int tail_first = 0, tail_last = 0; /* half-open tail prefetch window */
     vlc_tick_t last_publish = 0; /* last input-item state publication */
     std::string last_map; /* last published piece map, to avoid churn */
+    lt::torrent_status status; /* cached status for availability checks */
+    vlc_tick_t status_date = 0; /* when the cached status was fetched */
 };
 
 /*****************************************************************************
@@ -957,10 +964,12 @@ static void EvictCache(TorrentEntry &entry, int cur, int readahead)
 }
 
 /* Waits for a piece to be downloaded, reads it from disk through libtorrent
- * and copies the requested chunk out. Returns 0 on success, -1 on error.
- * While blocked, shows a buffering progress dialog and publishes state. */
+ * and copies the requested chunk out. Returns 0 on success, -1 on error, and
+ * 1 when wait is false and the piece is not ready yet (a short read is
+ * preferred over blocking). While blocked, shows a buffering progress dialog
+ * and publishes state. */
 static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
-                     size_t in_piece, size_t chunk, uint8_t *out)
+                     size_t in_piece, size_t chunk, uint8_t *out, bool wait)
 {
     Session &s = *sys->session;
     std::unique_lock<std::mutex> lock(s.mutex);
@@ -1006,6 +1015,12 @@ static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
                 entry.handle.read_piece(lt::piece_index_t(piece));
         }
 
+        /* In non-blocking mode, do not wait for a piece that is not ready:
+         * the caller returns a short read so the prefetch buffer is filled
+         * incrementally and the input thread is never starved. */
+        if (!wait)
+            return 1;
+
         /* Wait for the alert thread (piece download / disk read completion). */
         s.cond.wait_for(lock, std::chrono::milliseconds(100));
         s.ReportProxyError(VLC_OBJECT(access));
@@ -1030,6 +1045,47 @@ static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
 /*****************************************************************************
  * Stream callbacks
  *****************************************************************************/
+/* Cached torrent status: querying libtorrent for every availability check
+ * would hammer the session thread. */
+static const lt::torrent_status &CachedStatus(access_sys_t *sys)
+{
+    const vlc_tick_t now = vlc_tick_now();
+    if (sys->status_date == 0 ||
+        now - sys->status_date > VLC_TICK_FROM_MS(STATUS_CACHE_MS))
+    {
+        sys->status = sys->entry->handle.status();
+        sys->status_date = now;
+    }
+    return sys->status;
+}
+
+/* Number of bytes that can be read from the current offset without waiting
+ * for the swarm. Used by the buffering demux filter to decide whether the
+ * demuxer can run without blocking the input thread. */
+static uint64_t AvailableBytes(access_sys_t *sys)
+{
+    if (sys->offset >= sys->size)
+        return 0;
+
+    const lt::torrent_status &st = CachedStatus(sys);
+    const int64_t pos = sys->file_offset + sys->offset;
+    int piece = static_cast<int>(pos / sys->piece_length);
+    size_t in_piece = static_cast<size_t>(pos % sys->piece_length);
+    uint64_t avail = 0;
+    const uint64_t left = static_cast<uint64_t>(sys->size - sys->offset);
+
+    while (piece <= sys->last_piece && avail < left && avail < AVAIL_SCAN_MAX)
+    {
+        if (!StatusHavePiece(st, piece))
+            break;
+        avail += std::min<uint64_t>(
+            static_cast<uint64_t>(sys->piece_length) - in_piece, left - avail);
+        in_piece = 0;
+        piece++;
+    }
+    return avail;
+}
+
 static ssize_t Read(stream_t *access, void *buf, size_t len)
 {
     auto *sys = static_cast<access_sys_t *>(access->p_sys);
@@ -1048,8 +1104,17 @@ static ssize_t Read(stream_t *access, void *buf, size_t len)
         const size_t chunk =
             std::min(len - done, static_cast<size_t>(sys->piece_length) - in_piece);
 
-        if (ReadPiece(access, sys, piece, in_piece, chunk, out + done) != 0)
+        /* Block only for the first piece needed; afterwards return whatever
+         * is already available instead of waiting for the whole request. The
+         * prefetch filter reads in large chunks, and blocking until all of
+         * them download would publish nothing (starving the input) and delay
+         * seeks/pause. Short reads let the buffer fill piece by piece. */
+        const int r = ReadPiece(access, sys, piece, in_piece, chunk, out + done,
+                                done == 0);
+        if (r < 0)
             return done > 0 ? static_cast<ssize_t>(done) : -1;
+        if (r > 0)
+            break; /* next piece not ready yet */
         done += chunk;
     }
     sys->offset += done;
@@ -1091,14 +1156,23 @@ static int Control(stream_t *access, int query, va_list args)
             *va_arg(args, bool *) = true;
             break;
         case STREAM_CAN_CONTROL_PACE:
-            /* Reads block until the needed pieces arrive from the swarm, so
-             * the source pace is dictated by data availability, not by VLC.
-             * Claiming pace control lets the playback clock free-run while a
-             * read is blocked (e.g. after a seek), advancing the position bar
-             * over a frozen picture. Report no pace control so the input uses
-             * the demux PCR clock and rebuffers instead. */
-            *va_arg(args, bool *) = false;
+            /* The payload is a finite, seekable file: let the input pace the
+             * demuxer against the playback clock. Without pace control the
+             * input demuxes flat out, runs straight into the download
+             * frontier and blocks there, so pause and seek are only handled
+             * once the swarm catches up. Missing data is reported as
+             * buffering by the torrent_buffering demux filter, which freezes
+             * the clock instead of blocking the input thread. */
+            *va_arg(args, bool *) = true;
             break;
+        case STREAM_GET_AVAILABLE:
+        {
+            uint64_t *avail = va_arg(args, uint64_t *);
+            bool *eof = va_arg(args, bool *);
+            *avail = AvailableBytes(sys);
+            *eof = sys->offset >= sys->size;
+            break;
+        }
         case STREAM_GET_SIZE:
             *va_arg(args, uint64_t *) = sys->size;
             break;

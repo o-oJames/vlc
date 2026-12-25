@@ -1757,11 +1757,16 @@ static void ControlRelease( int i_type, const input_control_param_t *p_param )
  *
  * can_defer tells whether the pause may be deferred until buffering
  * completes. It must be false for any caller that really needs es_out
- * to be paused right away.
+ * to be paused right away, which is every caller but --start-paused:
  *
- * The only such caller is the frame-by-frame handling. A frame step is
- * implemented as "pause the output, then release exactly one picture at a
- * time".
+ *  - frame-by-frame is implemented as "pause the output, then release
+ *    exactly one picture at a time";
+ *  - a user pause must be reported to the interface immediately, otherwise
+ *    the play button and the position bar keep running until the (possibly
+ *    very long, e.g. torrent) buffering completes.
+ *
+ * --start-paused is still deferred so that the pause duration does not
+ * include the initial buffering time (see EsOutDecodersStopBuffering).
  *
  * TODO: at some point, we must also be able to remove this special case
  *       for frame-by-frame, but the deferred pause implementation would
@@ -2192,7 +2197,12 @@ static bool Control( input_thread_t *p_input,
                 case PAUSE_S:
                     if( priv->i_state == PLAYING_S )
                     {
-                        ControlPause(p_input, i_control_date, true);
+                        /* A user pause must take effect at once: the interface
+                         * flips the play button and freezes the position bar
+                         * from the state event, and the es_out pauses the
+                         * decoders and clocks even while buffering. Only
+                         * --start-paused is deferred (see ControlPause). */
+                        ControlPause(p_input, i_control_date, false);
                         b_force_update = true;
                     }
                     break;
