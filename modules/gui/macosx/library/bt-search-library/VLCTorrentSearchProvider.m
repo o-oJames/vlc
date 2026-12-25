@@ -23,6 +23,10 @@
 #import "VLCBTSearchResult.h"
 #import "VLCTorrentSearchProviders.h"
 
+#include <vlc_common.h>
+#include <vlc_configuration.h>
+#import <CFNetwork/CFProxySupport.h>
+
 NSString * const VLCTorrentSearchProviderResultsUpdated = @"VLCTorrentSearchProviderResultsUpdated";
 
 static NSString * const kUserAgent =
@@ -40,6 +44,127 @@ static NSArray<NSString *> *defaultTrackers()
         @"udp://open.stealth.si:80/announce",
     ];
 }
+
+#pragma mark - Global proxy (Advanced -> Network -> Proxy)
+
+static NSString *VLCBTSearchProxySignature(void)
+{
+    char *type = config_GetPsz("proxy-type");
+    char *host = config_GetPsz("proxy-host");
+    const int64_t port = config_GetInt("proxy-port");
+    char *user = config_GetPsz("proxy-username");
+    char *pass = config_GetPsz("proxy-password");
+    NSString *signature =
+        [NSString stringWithFormat:@"%s|%s|%lld|%s|%s",
+                                   type != NULL ? type : "",
+                                   host != NULL ? host : "",
+                                   (long long)port,
+                                   user != NULL ? user : "",
+                                   pass != NULL ? pass : ""];
+    free(type);
+    free(host);
+    free(user);
+    free(pass);
+    return signature;
+}
+
+static NSDictionary *VLCBTSearchProxyDictionary(void)
+{
+    char *type = config_GetPsz("proxy-type");
+    if (type == NULL)
+        return nil;
+    NSString *proxyType = [NSString stringWithUTF8String:type];
+    free(type);
+    if ([proxyType isEqualToString:@"none"])
+        return nil;
+
+    char *host = config_GetPsz("proxy-host");
+    if (host == NULL || *host == '\0')
+    {
+        free(host);
+        return nil;
+    }
+    NSString *proxyHost = [NSString stringWithUTF8String:host];
+    free(host);
+
+    int64_t port = config_GetInt("proxy-port");
+    if (port <= 0)
+        port = 1080;
+    if (port > 65535)
+        port = 65535;
+
+    NSMutableDictionary *dict = [NSMutableDictionary dictionary];
+    if ([proxyType isEqualToString:@"http"])
+    {
+        dict[(__bridge id)kCFNetworkProxiesHTTPEnable] = @YES;
+        dict[(__bridge id)kCFNetworkProxiesHTTPProxy] = proxyHost;
+        dict[(__bridge id)kCFNetworkProxiesHTTPPort] = @(port);
+        dict[(__bridge id)kCFNetworkProxiesHTTPSEnable] = @YES;
+        dict[(__bridge id)kCFNetworkProxiesHTTPSProxy] = proxyHost;
+        dict[(__bridge id)kCFNetworkProxiesHTTPSPort] = @(port);
+    }
+    else if ([proxyType isEqualToString:@"socks5"] ||
+             [proxyType isEqualToString:@"socks4"])
+    {
+        /* CFNetwork's SOCKS support is SOCKS5; SOCKS4 is best-effort. */
+        dict[(__bridge id)kCFNetworkProxiesSOCKSEnable] = @YES;
+        dict[(__bridge id)kCFNetworkProxiesSOCKSProxy] = proxyHost;
+        dict[(__bridge id)kCFNetworkProxiesSOCKSPort] = @(port);
+    }
+    else
+    {
+        return nil;
+    }
+
+    char *user = config_GetPsz("proxy-username");
+    char *pass = config_GetPsz("proxy-password");
+    if (user != NULL && *user != '\0')
+        dict[(__bridge id)kCFProxyUsernameKey] = [NSString stringWithUTF8String:user];
+    if (pass != NULL && *pass != '\0')
+        dict[(__bridge id)kCFProxyPasswordKey] = [NSString stringWithUTF8String:pass];
+    free(user);
+    free(pass);
+    return dict;
+}
+
+/* Handles HTTP proxy authentication challenges with the configured proxy
+ * credentials (NSURLSession does not use the proxy dictionary for auth). */
+@interface VLCTorrentSearchSessionDelegate : NSObject <NSURLSessionTaskDelegate>
+@end
+
+@implementation VLCTorrentSearchSessionDelegate
+- (void)URLSession:(NSURLSession *)session
+              task:(NSURLSessionTask *)task
+didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
+ completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition,
+                             NSURLCredential * _Nullable))completionHandler
+{
+    (void)session;
+    (void)task;
+    NSString *method = challenge.protectionSpace.authenticationMethod;
+    if (challenge.protectionSpace.isProxy &&
+        ([method isEqualToString:NSURLAuthenticationMethodHTTPBasic] ||
+         [method isEqualToString:NSURLAuthenticationMethodHTTPDigest]))
+    {
+        char *user = config_GetPsz("proxy-username");
+        char *pass = config_GetPsz("proxy-password");
+        NSString *username = user != NULL ? [NSString stringWithUTF8String:user] : nil;
+        NSString *password = pass != NULL ? [NSString stringWithUTF8String:pass] : nil;
+        free(user);
+        free(pass);
+        if (username.length > 0)
+        {
+            NSURLCredential *credential =
+                [NSURLCredential credentialWithUser:username
+                                           password:password ?: @""
+                                        persistence:NSURLCredentialPersistenceForSession];
+            completionHandler(NSURLSessionAuthChallengeUseCredential, credential);
+            return;
+        }
+    }
+    completionHandler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+}
+@end
 
 @implementation VLCTorrentSearchProvider
 {
@@ -127,15 +252,34 @@ static NSArray<NSString *> *defaultTrackers()
 + (NSURLSession *)sharedSession
 {
     static NSURLSession *session;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
+    static NSString *signature;
+    static NSLock *lock;
+    static VLCTorrentSearchSessionDelegate *delegate;
+    static dispatch_once_t lockOnce;
+    dispatch_once(&lockOnce, ^{
+        lock = [[NSLock alloc] init];
+        delegate = [[VLCTorrentSearchSessionDelegate alloc] init];
+    });
+
+    [lock lock];
+    NSString *currentSignature = VLCBTSearchProxySignature();
+    if (session == nil || ![currentSignature isEqualToString:signature])
+    {
+        [session finishTasksAndInvalidate];
         NSURLSessionConfiguration *config = NSURLSessionConfiguration.defaultSessionConfiguration;
         config.timeoutIntervalForRequest = 12.0;
         config.timeoutIntervalForResource = 20.0;
         config.HTTPAdditionalHeaders = @{ @"User-Agent" : kUserAgent,
                                           @"Accept-Language" : @"en-US,en;q=0.9" };
-        session = [NSURLSession sessionWithConfiguration:config];
-    });
+        NSDictionary *proxy = VLCBTSearchProxyDictionary();
+        if (proxy != nil)
+            config.connectionProxyDictionary = proxy;
+        session = [NSURLSession sessionWithConfiguration:config
+                                                delegate:delegate
+                                           delegateQueue:nil];
+        signature = [currentSignature copy];
+    }
+    [lock unlock];
     return session;
 }
 

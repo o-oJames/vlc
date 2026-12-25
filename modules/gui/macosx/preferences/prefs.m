@@ -458,6 +458,54 @@ enum VLCTreeBranchType {
     return nil;
 }
 
+/* The global proxy options are registered in the core under the Advanced ->
+ * Network subcategory. Present them as a dedicated "Proxy" child node so the
+ * tree reads Advanced -> Network -> Proxy. */
+- (void)organizeProxySubtree
+{
+    VLCTreeBranchItem *advanced = [self childRepresentingCategory:CAT_ADVANCED];
+    if (advanced == nil)
+        return;
+    VLCTreeBranchItem *network =
+        [advanced childRepresentingSubcategory:SUBCAT_ADVANCED_NETWORK];
+    if (network == nil)
+        return;
+
+    NSMutableArray *options = [network options];
+    NSMutableArray *proxyOptions = [[NSMutableArray alloc] init];
+    NSMutableIndexSet *removeIndexes = [[NSMutableIndexSet alloc] init];
+
+    [options enumerateObjectsUsingBlock:^(VLCTreeLeafItem *leaf,
+                                          NSUInteger idx, BOOL *stop) {
+        (void)stop;
+        module_config_t *item = [leaf configItem];
+        if (item->i_type == CONFIG_SECTION)
+        {
+            if (item->psz_text != NULL && !strcmp(item->psz_text, "Proxy"))
+                [removeIndexes addIndex:idx];
+            return;
+        }
+        if (item->psz_name != NULL && !strncmp(item->psz_name, "proxy-", 6))
+        {
+            [proxyOptions addObject:leaf];
+            [removeIndexes addIndex:idx];
+        }
+    }];
+
+    if (proxyOptions.count == 0)
+        return;
+
+    [options removeObjectsAtIndexes:removeIndexes];
+
+    VLCTreeItem *proxyItem = [[VLCTreeItem alloc] initWithName:_NS("Proxy")];
+    [[proxyItem options] addObjectsFromArray:proxyOptions];
+    [[network children] addObject:proxyItem];
+    [[network children] sortUsingComparator:^NSComparisonResult(VLCTreeItem *a,
+                                                                VLCTreeItem *b) {
+        return [[a name] compare:[b name]];
+    }];
+}
+
 /* Creates and returns the array of children
  * Loads children incrementally */
 - (NSMutableArray *)children
@@ -591,6 +639,8 @@ enum VLCTreeBranchType {
             }];
         }
     }
+
+    [self organizeProxySubtree];
 
     return _children;
 }

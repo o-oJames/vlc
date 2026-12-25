@@ -101,8 +101,9 @@
 
     // Results table.
     self.tableView = [[NSTableView alloc] init];
-    self.tableView.rowHeight = VLCUIUnits.mediumTableViewRowHeight;
+    self.tableView.rowHeight = VLCUIUnits.smallTableViewRowHeight;
     self.tableView.usesAlternatingRowBackgroundColors = YES;
+    self.tableView.focusRingType = NSFocusRingTypeNone;
     self.tableView.allowsMultipleSelection = NO;
     self.tableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
     self.tableView.doubleAction = @selector(playClickedRow:);
@@ -123,6 +124,24 @@
     self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     self.scrollView.hasVerticalScroller = YES;
     self.scrollView.drawsBackground = NO;
+    self.scrollView.focusRingType = NSFocusRingTypeNone;
+    // This scroll view is nested below the search bar, so it must not add the
+    // window toolbar top inset (the library helper's default does). Keep the
+    // header pinned to the very top and inset the clip view by the header
+    // height so rows begin below the header instead of overflowing above it
+    // (mirrors the audio songs table). The bottom inset clears the floating
+    // controls bar.
+    const CGFloat controlsBarInset =
+        VLCUIUnits.libraryWindowControlsBarHeight + VLCUIUnits.largeSpacing * 2;
+    self.scrollView.automaticallyAdjustsContentInsets = NO;
+    self.scrollView.contentInsets = NSEdgeInsetsMake(0, 0, controlsBarInset, 0);
+    self.scrollView.scrollerInsets = NSEdgeInsetsMake(0, 0, -controlsBarInset, 0);
+    CGFloat headerHeight = self.tableView.headerView.frame.size.height;
+    if (headerHeight <= 0) {
+        headerHeight = 28.0;
+    }
+    self.scrollView.contentView.automaticallyAdjustsContentInsets = NO;
+    self.scrollView.contentView.contentInsets = NSEdgeInsetsMake(headerHeight, 0, 0, 0);
     [self.contentView addSubview:self.scrollView];
 
     self.statusLabel = [NSTextField labelWithString:_NS("Search torrents")];
