@@ -279,6 +279,11 @@ Interfaces:
  * Add new Qt interface based on QML, with medialibrary, simpler player,
    classic mode and podcast support
  * Add redesigned macOS interface
+ * Qt: add BitTorrent / magnet streaming UI to match macOS: downloaded-piece
+   seek-bar overlay, play-queue download progress, torrent options in the Open
+   dialog and a Torrent preferences page
+ * Qt: add BT Search (Discover > BT Search) to search torrent indexers and play
+   the results, matching the macOS interface
  * Add UPnP server support with browsing, media fetching, thumbnails,
    subtitles and Microsoft device compatibility
  * Skins2: add macOS backend support
