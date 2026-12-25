@@ -47,6 +47,8 @@
 #endif
 
 #include <vlc_common.h>
+#include <vlc_configuration.h>
+#include <vlc_network.h>
 #include <vlc_tls.h>
 #include <vlc_interrupt.h>
 
@@ -428,9 +430,276 @@ vlc_tls_t *vlc_tls_SocketOpenAddrInfo(const struct addrinfo *restrict info,
     return sock;
 }
 
+/* Global SOCKS proxy (Advanced -> Network -> Proxy). The HTTP stack handles
+ * HTTP proxies itself; SOCKS proxies are applied here at the transport layer
+ * so every TCP/TLS connection (including legacy HTTP) can use them. */
+static bool vlc_socks_enabled(void)
+{
+    char *type = config_GetPsz("proxy-type");
+    if (type == NULL)
+        return false;
+    bool enabled = !strcmp(type, "socks4") || !strcmp(type, "socks5");
+    free(type);
+    return enabled;
+}
+
+static bool socks_write(vlc_tls_t *sock, const void *buf, size_t len)
+{
+    return vlc_tls_Write(sock, buf, len) == (ssize_t)len;
+}
+
+static bool socks_read(vlc_tls_t *sock, void *buf, size_t len)
+{
+    return vlc_tls_Read(sock, buf, len, true) == (ssize_t)len;
+}
+
+static vlc_tls_t *vlc_socks_connect(vlc_object_t *obj, const char *hostname,
+                                    unsigned port)
+{
+    char *type = config_GetPsz("proxy-type");
+    if (type == NULL)
+        return NULL;
+    bool socks5 = !strcmp(type, "socks5");
+    bool socks4 = !strcmp(type, "socks4");
+    free(type);
+    if (!socks5 && !socks4)
+        return NULL;
+
+    char *host = config_GetPsz("proxy-host");
+    if (host == NULL || *host == '\0')
+    {
+        free(host);
+        return NULL;
+    }
+
+    int64_t proxy_port = config_GetInt("proxy-port");
+    if (proxy_port <= 0)
+        proxy_port = 1080;
+    if (proxy_port > 65535)
+        proxy_port = 65535;
+
+    char *user = config_GetPsz("proxy-username");
+    char *pass = config_GetPsz("proxy-password");
+    bool proxy_dns = config_GetInt("proxy-dns") != 0;
+
+    if (port == 0)
+        port = 80;
+
+    /* Connect to the proxy itself directly (never through another proxy). */
+    vlc_tls_t *sock = NULL;
+    struct addrinfo phints = {
+        .ai_socktype = SOCK_STREAM,
+        .ai_protocol = IPPROTO_TCP,
+    }, *pres;
+    if (vlc_getaddrinfo_i11e(host, (unsigned)proxy_port, &phints, &pres) == 0)
+    {
+        for (const struct addrinfo *p = pres; p != NULL; p = p->ai_next)
+        {
+            sock = vlc_tls_SocketOpenAddrInfo(p, false);
+            if (sock != NULL)
+                break;
+        }
+        freeaddrinfo(pres);
+    }
+    if (sock == NULL)
+    {
+        msg_Err(obj, "cannot connect to SOCKS proxy %s:%lld", host,
+                (long long)proxy_port);
+        goto out;
+    }
+
+    if (socks5)
+    {
+        unsigned char greet[4];
+        bool auth = user != NULL && *user != '\0';
+        greet[0] = 0x05;
+        greet[1] = auth ? 2 : 1;
+        greet[2] = 0x00;
+        if (auth)
+            greet[3] = 0x02;
+        if (!socks_write(sock, greet, auth ? 4 : 3))
+            goto error;
+
+        unsigned char sel[2];
+        if (!socks_read(sock, sel, 2) || sel[0] != 0x05)
+            goto error;
+        if (sel[1] == 0x02)
+        {
+            size_t ulen = strlen(user);
+            size_t plen = (pass != NULL) ? strlen(pass) : 0;
+            if (ulen > 255)
+                ulen = 255;
+            if (plen > 255)
+                plen = 255;
+            unsigned char authreq[513];
+            authreq[0] = 0x01;
+            authreq[1] = (unsigned char)ulen;
+            memcpy(authreq + 2, user, ulen);
+            authreq[2 + ulen] = (unsigned char)plen;
+            if (plen > 0)
+                memcpy(authreq + 3 + ulen, pass, plen);
+            if (!socks_write(sock, authreq, 3 + ulen + plen))
+                goto error;
+            unsigned char authrep[2];
+            if (!socks_read(sock, authrep, 2) ||
+                authrep[0] != 0x01 || authrep[1] != 0x00)
+                goto error;
+        }
+        else if (sel[1] != 0x00)
+            goto error;
+
+        unsigned char req[512];
+        req[0] = 0x05;
+        req[1] = 0x01;
+        req[2] = 0x00;
+        size_t len;
+        if (proxy_dns)
+        {
+            size_t hlen = strlen(hostname);
+            if (hlen > 255)
+                goto error;
+            req[3] = 0x03;
+            req[4] = (unsigned char)hlen;
+            memcpy(req + 5, hostname, hlen);
+            len = 5 + hlen;
+        }
+        else
+        {
+            struct addrinfo hints = {
+                .ai_socktype = SOCK_STREAM,
+                .ai_protocol = IPPROTO_TCP,
+            }, *res;
+            if (vlc_getaddrinfo_i11e(hostname, port, &hints, &res) != 0)
+                goto error;
+            const struct addrinfo *ai = res;
+            while (ai != NULL && ai->ai_family != AF_INET &&
+                   ai->ai_family != AF_INET6)
+                ai = ai->ai_next;
+            if (ai == NULL)
+            {
+                freeaddrinfo(res);
+                goto error;
+            }
+            if (ai->ai_family == AF_INET)
+            {
+                req[3] = 0x01;
+                memcpy(req + 4,
+                       &((const struct sockaddr_in *)ai->ai_addr)->sin_addr, 4);
+                len = 8;
+            }
+            else
+            {
+                req[3] = 0x04;
+                memcpy(req + 4,
+                       &((const struct sockaddr_in6 *)ai->ai_addr)->sin6_addr,
+                       16);
+                len = 20;
+            }
+            freeaddrinfo(res);
+        }
+        req[len] = (unsigned char)(port >> 8);
+        req[len + 1] = (unsigned char)(port & 0xff);
+        if (!socks_write(sock, req, len + 2))
+            goto error;
+
+        unsigned char rep[4];
+        if (!socks_read(sock, rep, 4) || rep[0] != 0x05 || rep[1] != 0x00)
+            goto error;
+        unsigned char bound[258];
+        size_t boundlen;
+        switch (rep[3])
+        {
+            case 0x01:
+                boundlen = 6;
+                break;
+            case 0x04:
+                boundlen = 18;
+                break;
+            case 0x03:
+                if (!socks_read(sock, bound, 1))
+                    goto error;
+                boundlen = bound[0] + 2;
+                break;
+            default:
+                goto error;
+        }
+        if (!socks_read(sock, bound, boundlen))
+            goto error;
+    }
+    else
+    {
+        unsigned char req[512];
+        req[0] = 0x04;
+        req[1] = 0x01;
+        req[2] = (unsigned char)(port >> 8);
+        req[3] = (unsigned char)(port & 0xff);
+        size_t len;
+        if (proxy_dns)
+        {
+            /* SOCKS4a: 0.0.0.x signals a domain name after the user id. */
+            req[4] = 0;
+            req[5] = 0;
+            req[6] = 0;
+            req[7] = 1;
+            len = 8;
+        }
+        else
+        {
+            struct addrinfo hints = {
+                .ai_socktype = SOCK_STREAM,
+                .ai_protocol = IPPROTO_TCP,
+                .ai_family = AF_INET,
+            }, *res;
+            if (vlc_getaddrinfo_i11e(hostname, port, &hints, &res) != 0)
+                goto error;
+            memcpy(req + 4,
+                   &((const struct sockaddr_in *)res->ai_addr)->sin_addr, 4);
+            freeaddrinfo(res);
+            len = 8;
+        }
+        const char *uid = (user != NULL && *user != '\0') ? user : "";
+        size_t ulen = strlen(uid);
+        if (ulen > 255)
+            ulen = 255;
+        memcpy(req + len, uid, ulen);
+        len += ulen;
+        req[len++] = 0;
+        if (proxy_dns)
+        {
+            size_t hlen = strlen(hostname);
+            if (hlen > 255)
+                goto error;
+            memcpy(req + len, hostname, hlen);
+            len += hlen;
+            req[len++] = 0;
+        }
+        if (!socks_write(sock, req, len))
+            goto error;
+        unsigned char rep[8];
+        if (!socks_read(sock, rep, 8) || rep[0] != 0x00 || rep[1] != 0x5A)
+            goto error;
+    }
+
+    free(host);
+    free(user);
+    free(pass);
+    return sock;
+
+error:
+    vlc_tls_Close(sock);
+out:
+    free(host);
+    free(user);
+    free(pass);
+    return NULL;
+}
+
 vlc_tls_t *vlc_tls_SocketOpenTCP(vlc_object_t *obj, const char *name,
                                  unsigned port)
 {
+    if (vlc_socks_enabled())
+        return vlc_socks_connect(obj, name, port);
+
     struct addrinfo hints =
     {
         .ai_socktype = SOCK_STREAM,

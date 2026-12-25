@@ -996,6 +996,46 @@ static const char * const ppsz_spu_fill_mode_text[] = {
 #define PROXY_PASS_LONGTEXT N_( \
     "If your HTTP proxy requires a password, set it here." )
 
+#define GLOBAL_PROXY_TYPE_TEXT N_("Proxy type")
+#define GLOBAL_PROXY_TYPE_LONGTEXT N_( \
+    "Proxy used for network traffic. SOCKS5 is recommended for torrent " \
+    "traffic: it carries peer connections, trackers and DHT (the server " \
+    "must support UDP ASSOCIATE for DHT and UDP trackers). An HTTP proxy " \
+    "carries TCP peer connections, HTTP trackers and normal HTTP/HTTPS " \
+    "streams. SOCKS4 carries TCP only." )
+
+#define GLOBAL_PROXY_HOST_TEXT N_("Proxy host")
+#define GLOBAL_PROXY_HOST_LONGTEXT N_("Hostname or IP address of the proxy.")
+
+#define GLOBAL_PROXY_PORT_TEXT N_("Proxy port")
+#define GLOBAL_PROXY_PORT_LONGTEXT N_("Port of the proxy.")
+
+#define GLOBAL_PROXY_USER_TEXT N_("Proxy username")
+#define GLOBAL_PROXY_USER_LONGTEXT N_( \
+    "Username for proxy authentication (SOCKS5 and HTTP). Leave empty " \
+    "when the proxy does not require authentication.")
+
+#define GLOBAL_PROXY_PASS_TEXT N_("Proxy password")
+#define GLOBAL_PROXY_PASS_LONGTEXT N_( \
+    "Password for proxy authentication (SOCKS5 and HTTP).")
+
+#define GLOBAL_PROXY_TRACKERS_TEXT N_("Proxy tracker connections")
+#define GLOBAL_PROXY_TRACKERS_LONGTEXT N_( \
+    "Also route torrent tracker announces through the proxy. When " \
+    "disabled, trackers are contacted directly.")
+
+#define GLOBAL_PROXY_DNS_TEXT N_("Resolve hostnames through the proxy")
+#define GLOBAL_PROXY_DNS_LONGTEXT N_( \
+    "Resolve remote hostnames through the proxy instead of the local DNS " \
+    "resolver, to avoid DNS leaks.")
+
+static const char *const global_proxy_type_values[] = {
+    "none", "socks4", "socks5", "http",
+};
+static const char *const global_proxy_type_texts[] = {
+    N_("None"), N_("SOCKS4"), N_("SOCKS5"), N_("HTTP"),
+};
+
 #define META_TITLE_TEXT N_("Title metadata")
 #define META_TITLE_LONGTEXT N_( \
      "Allows you to specify a \"title\" metadata for an input.")
@@ -2162,6 +2202,26 @@ vlc_module_begin ()
     add_string( "clock-source", "perf", CLOCK_SOURCE_TEXT, NULL )
         change_string_list( clock_sources, clock_sources_text )
 #endif
+
+/* Advanced network options */
+    set_subcategory( SUBCAT_ADVANCED_NETWORK )
+    set_section( N_("Proxy"), NULL )
+    add_string( "proxy-type", "none", GLOBAL_PROXY_TYPE_TEXT,
+                GLOBAL_PROXY_TYPE_LONGTEXT )
+        change_string_list( global_proxy_type_values, global_proxy_type_texts )
+    add_string( "proxy-host", "", GLOBAL_PROXY_HOST_TEXT,
+                GLOBAL_PROXY_HOST_LONGTEXT )
+    add_integer( "proxy-port", 1080, GLOBAL_PROXY_PORT_TEXT,
+                 GLOBAL_PROXY_PORT_LONGTEXT )
+        change_integer_range( 1, 65535 )
+    add_string( "proxy-username", "", GLOBAL_PROXY_USER_TEXT,
+                GLOBAL_PROXY_USER_LONGTEXT )
+    add_password( "proxy-password", "", GLOBAL_PROXY_PASS_TEXT,
+                  GLOBAL_PROXY_PASS_LONGTEXT )
+    add_bool( "proxy-trackers", true, GLOBAL_PROXY_TRACKERS_TEXT,
+              GLOBAL_PROXY_TRACKERS_LONGTEXT )
+    add_bool( "proxy-dns", true, GLOBAL_PROXY_DNS_TEXT,
+              GLOBAL_PROXY_DNS_LONGTEXT )
 
 /* Play Queue options */
     set_subcategory( SUBCAT_PLAYLIST_GENERAL )

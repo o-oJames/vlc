@@ -25,7 +25,9 @@
 #endif
 
 #include <vlc_common.h>
+#include <vlc_configuration.h>
 #include <vlc_network.h>
+#include <vlc_url.h>
 
 #import <Foundation/Foundation.h>
 
@@ -38,11 +40,73 @@
 #include <CoreServices/CoreServices.h>
 #endif
 
+/* Global proxy (Advanced -> Network -> Proxy). An HTTP proxy is returned as
+ * a URL for the HTTP stack. SOCKS proxies are handled at the transport layer
+ * by the HTTP stack, so no HTTP proxy URL is returned for them. */
+static bool vlc_global_socks_proxy(void)
+{
+    char *type = config_GetPsz("proxy-type");
+    if (type == NULL)
+        return false;
+    bool socks = !strcmp(type, "socks4") || !strcmp(type, "socks5");
+    free(type);
+    return socks;
+}
+
+static char *vlc_global_http_proxy(void)
+{
+    char *type = config_GetPsz("proxy-type");
+    if (type == NULL || strcmp(type, "http"))
+    {
+        free(type);
+        return NULL;
+    }
+    free(type);
+
+    char *host = config_GetPsz("proxy-host");
+    if (host == NULL || *host == '\0')
+    {
+        free(host);
+        return NULL;
+    }
+
+    int64_t port = config_GetInt("proxy-port");
+    if (port <= 0)
+        port = 80;
+    if (port > 65535)
+        port = 65535;
+
+    char *user = config_GetPsz("proxy-username");
+    char *pass = config_GetPsz("proxy-password");
+
+    vlc_url_t url;
+    memset(&url, 0, sizeof(url));
+    url.psz_protocol = "http";
+    url.psz_host = host;
+    url.i_port = (unsigned)port;
+    url.psz_username = (user != NULL && *user != '\0') ? user : NULL;
+    url.psz_password = (pass != NULL && *pass != '\0') ? pass : NULL;
+
+    char *ret = vlc_uri_compose(&url);
+    free(host);
+    free(user);
+    free(pass);
+    return ret;
+}
+
 char *vlc_getProxyUrl(const char *url)
 {
     if (url == NULL) {
         return NULL;
     }
+
+    if (vlc_global_socks_proxy())
+        return NULL;
+
+    char *global_proxy = vlc_global_http_proxy();
+    if (global_proxy != NULL)
+        return global_proxy;
+
 #if !TARGET_OS_IPHONE
     NSDictionary *proxySettings = CFBridgingRelease(CFNetworkCopySystemProxySettings());
     if (NULL != proxySettings) {

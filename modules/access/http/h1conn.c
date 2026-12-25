@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vlc_common.h>
+#include <vlc_configuration.h>
 #include <vlc_tls.h>
 #include <vlc_block.h>
 
@@ -369,6 +370,37 @@ struct vlc_http_stream *vlc_h1_request(void *ctx, const char *hostname,
                                        bool idempotent, bool has_data,
                                        struct vlc_http_conn **restrict connp)
 {
+    char *proxy_type = config_GetPsz("proxy-type");
+    if (proxy_type != NULL &&
+        (!strcmp(proxy_type, "socks4") || !strcmp(proxy_type, "socks5")))
+    {
+        free(proxy_type);
+        /* SOCKS is handled by the transport layer; the request itself is a
+         * normal origin-form HTTP request over the tunneled socket. */
+        vlc_tls_t *tcp = vlc_tls_SocketOpenTCP(NULL, hostname, port);
+        if (tcp == NULL)
+            return NULL;
+        struct vlc_http_conn *conn = vlc_h1_conn_create(ctx, tcp, false);
+        if (unlikely(conn == NULL))
+        {
+            vlc_tls_SessionDelete(tcp);
+            return NULL;
+        }
+        struct vlc_http_stream *stream = vlc_http_stream_open(conn, req,
+                                                              has_data);
+        if (stream != NULL)
+        {
+            if (connp != NULL)
+                *connp = conn;
+            else
+                vlc_http_conn_release(conn);
+            return stream;
+        }
+        vlc_http_conn_release(conn);
+        return NULL;
+    }
+    free(proxy_type);
+
     struct addrinfo hints =
     {
         .ai_socktype = SOCK_STREAM,

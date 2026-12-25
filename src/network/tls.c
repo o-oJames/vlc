@@ -38,6 +38,7 @@
 #endif
 
 #include <vlc_common.h>
+#include <vlc_configuration.h>
 #include <vlc_threads.h>
 #include "../libvlc.h"
 
@@ -219,6 +220,24 @@ vlc_tls_t *vlc_tls_SocketOpenTLS(vlc_tls_client_t *creds, const char *name,
                                  unsigned port, const char *service,
                                  const char *const *alpn, char **alp)
 {
+    char *proxy_type = config_GetPsz("proxy-type");
+    if (proxy_type != NULL &&
+        (!strcmp(proxy_type, "socks4") || !strcmp(proxy_type, "socks5")))
+    {
+        free(proxy_type);
+        /* The SOCKS handshake is done by the transport layer; TLS is then
+         * negotiated over the tunneled socket with the original hostname. */
+        vlc_tls_t *tcp = vlc_tls_SocketOpenTCP(NULL, name, port);
+        if (tcp == NULL)
+            return NULL;
+        vlc_tls_t *tls = vlc_tls_ClientSessionCreate(creds, tcp, name, service,
+                                                     alpn, alp);
+        if (tls == NULL)
+            vlc_tls_SessionDelete(tcp);
+        return tls;
+    }
+    free(proxy_type);
+
     struct addrinfo hints =
     {
         .ai_socktype = SOCK_STREAM,

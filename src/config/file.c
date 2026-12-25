@@ -40,6 +40,7 @@
 #include <vlc_common.h>
 #include "../libvlc.h"
 #include <vlc_charset.h>
+#include <vlc_configuration.h>
 #include <vlc_fs.h>
 #include <vlc_actions.h>
 #include <vlc_modules.h>
@@ -155,6 +156,42 @@ static int64_t vlc_strtoi (const char *str)
     return l;
 }
 
+/* One-time migration of the legacy torrent-proxy-* options to the global
+ * proxy-* options (Advanced -> Network -> Proxy). Applied only when the new
+ * proxy host has not been configured yet. */
+static const struct {
+    const char *old;
+    const char *new;
+    bool is_int;
+} legacy_proxy_map[] = {
+    { "torrent-proxy-type",     "proxy-type",     false },
+    { "torrent-proxy-host",     "proxy-host",     false },
+    { "torrent-proxy-port",     "proxy-port",     true  },
+    { "torrent-proxy-username", "proxy-username", false },
+    { "torrent-proxy-password", "proxy-password", false },
+    { "torrent-proxy-trackers", "proxy-trackers", true  },
+    { "torrent-proxy-dns",      "proxy-dns",      true  },
+};
+
+static void config_MigrateLegacyProxy(char **values)
+{
+    char *host = config_GetPsz("proxy-host");
+    bool has_new = host != NULL && *host != '\0';
+    free(host);
+    if (has_new)
+        return;
+
+    for (size_t i = 0; i < ARRAY_SIZE(legacy_proxy_map); i++)
+    {
+        if (values[i] == NULL)
+            continue;
+        if (legacy_proxy_map[i].is_int)
+            config_PutInt(legacy_proxy_map[i].new, atoll(values[i]));
+        else
+            config_PutPsz(legacy_proxy_map[i].new, values[i]);
+    }
+}
+
 /*****************************************************************************
  * config_LoadConfigFile: loads the configuration file.
  *****************************************************************************
@@ -177,6 +214,8 @@ int config_LoadConfigFile( libvlc_int_t *p_this )
     char *line = NULL;
     size_t bufsize;
     ssize_t linelen;
+
+    char *legacy_proxy[ARRAY_SIZE(legacy_proxy_map)] = { NULL };
 
     /* Ensure consistent number formatting... */
     locale_t loc = newlocale (LC_NUMERIC_MASK, "C", NULL);
@@ -208,7 +247,18 @@ int config_LoadConfigFile( libvlc_int_t *p_this )
             continue;
         /* Ignore options that are obsolete */
         if (param->obsolete)
+        {
+            for (size_t i = 0; i < ARRAY_SIZE(legacy_proxy_map); i++)
+            {
+                if (!strcmp(psz_option_name, legacy_proxy_map[i].old))
+                {
+                    free(legacy_proxy[i]);
+                    legacy_proxy[i] = strdup(ptr + 1);
+                    break;
+                }
+            }
             continue;
+        }
 
         module_config_t *item = &param->item;
         const char *psz_option_value = ptr + 1;
@@ -255,6 +305,10 @@ int config_LoadConfigFile( libvlc_int_t *p_this )
     }
     config_Unlock();
     free (line);
+
+    config_MigrateLegacyProxy(legacy_proxy);
+    for (size_t i = 0; i < ARRAY_SIZE(legacy_proxy_map); i++)
+        free(legacy_proxy[i]);
 
     if (ferror (file))
     {

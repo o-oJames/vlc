@@ -266,47 +266,6 @@ static void SaveResumeFile(const std::string &path,
     "the reduced-resolution copy. 0 keeps the original torrent payload. " \
     "The original pieces are treated as temporary and removed after playback.")
 
-#define PROXYTYPE_TEXT N_("Proxy type")
-#define PROXYTYPE_LONGTEXT N_( \
-    "Proxy used for torrent traffic. SOCKS5 is recommended: it carries " \
-    "peer connections, trackers and DHT (the server must support UDP " \
-    "ASSOCIATE for DHT and UDP trackers). An HTTP proxy only carries TCP " \
-    "peer connections and HTTP trackers, and must allow CONNECT to any " \
-    "port; magnets without HTTP trackers will not find peers. SOCKS4 " \
-    "carries TCP only.")
-
-#define PROXYHOST_TEXT N_("Proxy host")
-#define PROXYHOST_LONGTEXT N_("Hostname or IP address of the torrent proxy.")
-
-#define PROXYPORT_TEXT N_("Proxy port")
-#define PROXYPORT_LONGTEXT N_("Port of the torrent proxy.")
-
-#define PROXYUSER_TEXT N_("Proxy username")
-#define PROXYUSER_LONGTEXT N_( \
-    "Username for proxy authentication (SOCKS5 and HTTP). Leave empty " \
-    "when the proxy does not require authentication.")
-
-#define PROXYPASS_TEXT N_("Proxy password")
-#define PROXYPASS_LONGTEXT N_( \
-    "Password for proxy authentication (SOCKS5 and HTTP).")
-
-#define PROXYTRACKERS_TEXT N_("Proxy tracker connections")
-#define PROXYTRACKERS_LONGTEXT N_( \
-    "Also route tracker announces through the proxy. When disabled, " \
-    "trackers are contacted directly.")
-
-#define PROXYDNS_TEXT N_("Resolve hostnames through the proxy")
-#define PROXYDNS_LONGTEXT N_( \
-    "Resolve tracker hostnames through the proxy instead of the local " \
-    "DNS resolver (SOCKS5 and HTTP), to avoid DNS leaks.")
-
-static const char *const proxy_type_values[] = {
-    "none", "socks4", "socks5", "http",
-};
-static const char *const proxy_type_texts[] = {
-    N_("None"), N_("SOCKS4"), N_("SOCKS5"), N_("HTTP"),
-};
-
 static int  Open(vlc_object_t *);
 static void Close(vlc_object_t *);
 
@@ -320,14 +279,16 @@ vlc_module_begin()
     add_bool("torrent-keep-download", true, KEEP_TEXT, KEEP_LONGTEXT)
     add_bool("torrent-memory-only", false, MEMORY_TEXT, MEMORY_LONGTEXT)
     add_integer("torrent-cache-resolution", 0, CACHERES_TEXT, CACHERES_LONGTEXT)
-    add_string("torrent-proxy-type", "none", PROXYTYPE_TEXT, PROXYTYPE_LONGTEXT)
-        change_string_list(proxy_type_values, proxy_type_texts)
-    add_string("torrent-proxy-host", "", PROXYHOST_TEXT, PROXYHOST_LONGTEXT)
-    add_integer("torrent-proxy-port", 1080, PROXYPORT_TEXT, PROXYPORT_LONGTEXT)
-    add_string("torrent-proxy-username", "", PROXYUSER_TEXT, PROXYUSER_LONGTEXT)
-    add_password("torrent-proxy-password", "", PROXYPASS_TEXT, PROXYPASS_LONGTEXT)
-    add_bool("torrent-proxy-trackers", true, PROXYTRACKERS_TEXT, PROXYTRACKERS_LONGTEXT)
-    add_bool("torrent-proxy-dns", true, PROXYDNS_TEXT, PROXYDNS_LONGTEXT)
+    /* Proxy settings moved to Advanced -> Network -> Proxy (global "proxy-*"
+     * options). Keep the old keys registered as obsolete so existing saved
+     * values can still be read as a fallback below. */
+    add_obsolete_string("torrent-proxy-type")
+    add_obsolete_string("torrent-proxy-host")
+    add_obsolete_integer("torrent-proxy-port")
+    add_obsolete_string("torrent-proxy-username")
+    add_obsolete_string("torrent-proxy-password")
+    add_obsolete_bool("torrent-proxy-trackers")
+    add_obsolete_bool("torrent-proxy-dns")
     set_capability("access", 0)
     add_shortcut("torrent", "magnet")
     set_callbacks(Open, Close)
@@ -388,15 +349,30 @@ bool ProxyCarriesUdp(int type)
         || type == lt::settings_pack::socks5_pw;
 }
 
-/* Builds the libtorrent proxy settings from the VLC options. Peer
- * (download) traffic is always routed through the proxy when one is
- * configured; tracker connections and DNS resolution are optional. */
+/* Builds the libtorrent proxy settings from the global VLC proxy options
+ * (Advanced -> Network -> Proxy). Peer (download) traffic is always routed
+ * through the proxy when one is configured; tracker connections and DNS
+ * resolution are optional. Falls back to the legacy torrent-proxy-* keys
+ * when the global proxy host has not been set. */
 lt::settings_pack ProxySettings(vlc_object_t *obj)
 {
-    char *psz_type = var_InheritString(obj, "torrent-proxy-type");
-    char *psz_host = var_InheritString(obj, "torrent-proxy-host");
-    char *psz_user = var_InheritString(obj, "torrent-proxy-username");
-    char *psz_pass = var_InheritString(obj, "torrent-proxy-password");
+    char *psz_type = var_InheritString(obj, "proxy-type");
+    char *psz_host = var_InheritString(obj, "proxy-host");
+    char *psz_user = var_InheritString(obj, "proxy-username");
+    char *psz_pass = var_InheritString(obj, "proxy-password");
+    bool legacy = false;
+    if (psz_host == nullptr || *psz_host == '\0')
+    {
+        free(psz_type);
+        free(psz_host);
+        free(psz_user);
+        free(psz_pass);
+        psz_type = config_GetPsz("torrent-proxy-type");
+        psz_host = config_GetPsz("torrent-proxy-host");
+        psz_user = config_GetPsz("torrent-proxy-username");
+        psz_pass = config_GetPsz("torrent-proxy-password");
+        legacy = true;
+    }
     const std::string type = psz_type != nullptr ? psz_type : "";
     std::string host = psz_host != nullptr ? psz_host : "";
     const std::string user = psz_user != nullptr ? psz_user : "";
@@ -438,7 +414,8 @@ lt::settings_pack ProxySettings(vlc_object_t *obj)
 
     pack.set_str(lt::settings_pack::proxy_hostname, host);
     /* Port is a 16-bit field: cap an over-large user value at 65535. */
-    const int64_t port = var_InheritInteger(obj, "torrent-proxy-port");
+    const int64_t port = legacy ? config_GetInt("torrent-proxy-port")
+                                : var_InheritInteger(obj, "proxy-port");
     pack.set_int(lt::settings_pack::proxy_port,
                  static_cast<int>(std::min<int64_t>(port, 65535)));
     pack.set_str(lt::settings_pack::proxy_username, user);
@@ -446,9 +423,11 @@ lt::settings_pack ProxySettings(vlc_object_t *obj)
     /* The download traffic itself always goes through the proxy. */
     pack.set_bool(lt::settings_pack::proxy_peer_connections, true);
     pack.set_bool(lt::settings_pack::proxy_tracker_connections,
-                 var_InheritBool(obj, "torrent-proxy-trackers"));
+                 legacy ? (config_GetInt("torrent-proxy-trackers") != 0)
+                        : var_InheritBool(obj, "proxy-trackers"));
     pack.set_bool(lt::settings_pack::proxy_hostnames,
-                 var_InheritBool(obj, "torrent-proxy-dns"));
+                 legacy ? (config_GetInt("torrent-proxy-dns") != 0)
+                        : var_InheritBool(obj, "proxy-dns"));
     return pack;
 }
 
