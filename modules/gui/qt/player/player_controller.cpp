@@ -24,6 +24,7 @@
 #include "player_controller.hpp"
 #include "player_controller_p.hpp"
 #include "util/shared_input_item.hpp"
+#include "util/torrent.hpp"
 
 #include <vlc_actions.h>           /* ACTION_ID */
 #include <vlc_url.h>            /* vlc_uri_decode */
@@ -264,6 +265,64 @@ void PlayerControllerPrivate::UpdateInfo( input_item_t *p_item )
     emit q->infoChanged( p_item );
 }
 
+void PlayerControllerPrivate::UpdateTorrentInfo()
+{
+    Q_Q(PlayerController);
+    input_item_t *item = m_currentItem.get();
+    if (!m_isTorrent || !item)
+        return;
+
+    const QString map = vlc::qt::torrent::getInfo(item, ".torrent", "map");
+    const QString percentStr = vlc::qt::torrent::getInfo(item, ".torrent", "percent");
+    const QString stats = vlc::qt::torrent::statsSummary(item);
+
+    bool changed = false;
+
+    // An empty map can mean the category is mid-update: keep the last map.
+    if (!map.isEmpty() && map != m_torrentMapRaw)
+    {
+        m_torrentMapRaw = map;
+        const auto ranges = vlc::qt::torrent::parseMap(map);
+        QVariantList list;
+        list.reserve(ranges.size());
+        for (const auto &r : ranges)
+            list.append(QVariantMap{{"start", r.first}, {"end", r.second}});
+        m_torrentMap = std::move(list);
+        changed = true;
+    }
+
+    bool ok = false;
+    const double percent = percentStr.toDouble(&ok);
+    if (ok && !qFuzzyCompare(percent + 1., m_torrentPercent + 1.))
+    {
+        m_torrentPercent = percent;
+        changed = true;
+    }
+
+    if (stats != m_torrentStats)
+    {
+        m_torrentStats = stats;
+        changed = true;
+    }
+
+    if (changed)
+        emit q->torrentChanged();
+}
+
+void PlayerControllerPrivate::resetTorrent()
+{
+    Q_Q(PlayerController);
+    m_torrent_timer.stop();
+    const bool wasTorrent = m_isTorrent;
+    m_isTorrent = false;
+    m_torrentPercent = 0.;
+    m_torrentMap.clear();
+    m_torrentStats.clear();
+    m_torrentMapRaw.clear();
+    if (wasTorrent)
+        emit q->torrentChanged();
+}
+
 void PlayerControllerPrivate::UpdateVouts(vout_thread_t **vouts, size_t i_vouts, enum vlc_player_vout_action action)
 {
     Q_Q(PlayerController);
@@ -352,6 +411,7 @@ static  void on_player_current_media_changed(vlc_player_t *, input_item_t *new_m
             emit that->q_func()->hasLyricsChanged(false);
             emit that->q_func()->syltLyricsChanged();
             emit that->q_func()->currentLyricIndexChanged(-1);
+            that->resetTorrent();
             emit that->q_func()->currentLyricChanged();
             emit that->q_func()->inputChanged(false);
         });
@@ -380,6 +440,15 @@ static  void on_player_current_media_changed(vlc_player_t *, input_item_t *new_m
             vlc_player_locker lock{ that->m_player };
             that->m_currentItem = std::move(newMediaPtr);
         }
+
+        that->resetTorrent();
+        that->m_isTorrent = vlc::qt::torrent::isTorrentMRL(that->m_url.toString());
+        if (that->m_isTorrent)
+        {
+            that->m_torrent_timer.start();
+            that->UpdateTorrentInfo();
+        }
+        emit q->torrentChanged();
 
         that->m_canRestorePlayback = false;
         emit q->playbackRestoreQueried();
@@ -1225,6 +1294,10 @@ PlayerControllerPrivate::PlayerControllerPrivate(PlayerController *playercontrol
 
     m_time_timer.setSingleShot( true );
     m_time_timer.setTimerType( Qt::PreciseTimer );
+
+    m_torrent_timer.setInterval( 400 );
+    m_torrent_timer.setTimerType( Qt::CoarseTimer );
+    QObject::connect( &m_torrent_timer, &QTimer::timeout, q_ptr, [this]() { UpdateTorrentInfo(); } );
 
     // Initialise fullscreen to match the player state
     m_fullscreen = vlc_player_vout_IsFullscreen( m_player );
@@ -2301,6 +2374,10 @@ PRIMITIVETYPE_GETTER(bool, isRecording, m_recording)
 PRIMITIVETYPE_GETTER(PlayerController::ABLoopState, getABloopState, m_ABLoopState)
 PRIMITIVETYPE_GETTER(VLCTime, getABLoopA, m_ABLoopA)
 PRIMITIVETYPE_GETTER(VLCTime, getABLoopB, m_ABLoopB)
+PRIMITIVETYPE_GETTER(bool, isTorrent, m_isTorrent)
+PRIMITIVETYPE_GETTER(double, getTorrentPercent, m_torrentPercent)
+PRIMITIVETYPE_GETTER(QVariantList, getTorrentMap, m_torrentMap)
+PRIMITIVETYPE_GETTER(QString, getTorrentStats, m_torrentStats)
 PRIMITIVETYPE_GETTER(bool, isTeletextEnabled, m_teletextEnabled)
 PRIMITIVETYPE_GETTER(bool, isTeletextAvailable, m_teletextAvailable)
 PRIMITIVETYPE_GETTER(int, getTeletextPage, m_teletextPage)

@@ -1,0 +1,3 @@
+CLEANFILES += qmlimportdir/VLC/BTSearch/qmldir qmlimportdir/VLC/BTSearch/plugins.qmltypes
+CLEANFILES += btsearch/BTSearchDisplay.qml
+CLEANFILES += qmlimportdir/VLC/BTSearch/BTSearchDisplay.qml

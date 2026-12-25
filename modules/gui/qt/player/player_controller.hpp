@@ -29,6 +29,7 @@
 #include <QEvent>
 #include <QScopedPointer>
 #include <QUrl>
+#include <QVariant>
 #include <QPointer>
 #include <QQuickWindow>
 #include <QQuickItem>
@@ -199,6 +200,12 @@ public:
     Q_PROPERTY(VLCTime ABLoopB READ getABLoopB NOTIFY ABLoopBChanged FINAL)
     Q_PROPERTY(bool recording READ isRecording WRITE setRecording NOTIFY recordingChanged FINAL)
     Q_PROPERTY(RendererManager* rendererManager READ getRendererManager CONSTANT FINAL)
+
+    //torrent
+    Q_PROPERTY(bool isTorrent READ isTorrent NOTIFY torrentChanged FINAL)
+    Q_PROPERTY(double torrentPercent READ getTorrentPercent NOTIFY torrentChanged FINAL)
+    Q_PROPERTY(QVariantList torrentMap READ getTorrentMap NOTIFY torrentChanged FINAL)
+    Q_PROPERTY(QString torrentStats READ getTorrentStats NOTIFY torrentChanged FINAL)
 
     // High resolution time fed by SMPTE Timer
     Q_PROPERTY(QString highResolutionTime READ highResolutionTime FINAL)
@@ -392,6 +399,12 @@ public slots:
     VLCTime getABLoopA() const;
     VLCTime getABLoopB() const;
 
+    //torrent
+    bool isTorrent() const;
+    double getTorrentPercent() const;
+    QVariantList getTorrentMap() const;
+    QString getTorrentStats() const;
+
     // High resolution time fed by SMPTE timer
     QString highResolutionTime() const;
 
@@ -472,6 +485,7 @@ signals:
 
     //misc
     void recordingChanged( bool );
+    void torrentChanged();
     void ABLoopStateChanged(ABLoopState);
     void ABLoopAChanged(VLCTime);
     void ABLoopBChanged(VLCTime);

@@ -135,6 +135,7 @@ libqt_plugin_la_SOURCES = \
 	dialogs/messages/messages.cpp dialogs/messages/messages.hpp \
 	dialogs/open/open.cpp dialogs/open/open.hpp \
 	dialogs/open/open_panels.cpp dialogs/open/open_panels.hpp \
+	dialogs/open/torrent_options.cpp dialogs/open/torrent_options.hpp \
 	dialogs/open/openurl.cpp dialogs/open/openurl.hpp \
 	dialogs/plugins/plugins.cpp dialogs/plugins/plugins.hpp \
 	dialogs/podcast/podcast_configuration.cpp \
@@ -304,6 +305,10 @@ libqt_plugin_la_SOURCES = \
 	playlist/playlist_model.cpp \
 	playlist/playlist_model.hpp \
 	playlist/playlist_model_p.hpp \
+	btsearch/btsearchresult.cpp btsearch/btsearchresult.hpp \
+	btsearch/btsearchprovider.cpp btsearch/btsearchprovider.hpp \
+	btsearch/btsearchproviders.cpp btsearch/btsearchproviders.hpp \
+	btsearch/btsearchmodel.cpp btsearch/btsearchmodel.hpp \
 	util/asynctask.hpp \
 	util/accessible_compat_attached.cpp util/accessible_compat_attached.hpp \
 	util/audio_device_model.cpp  \
@@ -435,6 +440,7 @@ nodist_libqt_plugin_la_SOURCES = \
 	dialogs/messages/messages.moc.cpp \
 	dialogs/open/open.moc.cpp \
 	dialogs/open/open_panels.moc.cpp \
+	dialogs/open/torrent_options.moc.cpp \
 	dialogs/open/openurl.moc.cpp \
 	dialogs/plugins/plugins.moc.cpp \
 	dialogs/podcast/podcast_configuration.moc.cpp \
@@ -507,6 +513,7 @@ nodist_libqt_plugin_la_SOURCES = \
 	playlist/playlist_controller.moc.cpp \
 	playlist/playlist_item.moc.cpp \
 	playlist/playlist_model.moc.cpp \
+	btsearch/btsearchmodel.moc.cpp \
 	util/asynctask.moc.cpp \
 	util/accessible_compat_attached.moc.cpp \
 	util/audio_device_model.moc.cpp \
@@ -1183,6 +1190,17 @@ libqml_module_network_a_SOURCES = $(QML_MODULE_network_SRC)
 nodist_libqml_module_network_a_SOURCES = network/qmlassets.cpp $(QML_MODULE_network_NODIST_EXTRA)
 QML_MODULE_LIBS += libqml_module_network.a
 
+libqml_module_btsearch_a_Module = VLC.BTSearch
+libqml_module_btsearch_a_ModulePath = VLC/BTSearch
+libqml_module_btsearch_a_CXXFLAGS = $(libqt_plugin_la_CXXFLAGS)
+libqml_module_btsearch_a_CPPFLAGS = $(libqt_plugin_la_CPPFLAGS)
+libqml_module_btsearch_a_QML = \
+	btsearch/qml/BTSearchDisplay.qml
+libqml_module_btsearch_a_Singleton_QML =
+libqml_module_btsearch_a_SOURCES = $(QML_MODULE_btsearch_SRC)
+nodist_libqml_module_btsearch_a_SOURCES = btsearch/qmlassets.cpp $(QML_MODULE_btsearch_NODIST_EXTRA)
+QML_MODULE_LIBS += libqml_module_btsearch.a
+
 libqml_module_player_a_Module = VLC.Player
 libqml_module_player_a_ModulePath = VLC/Player
 libqml_module_player_a_CXXFLAGS = $(libqt_plugin_la_CXXFLAGS)
@@ -1447,6 +1465,8 @@ QML_MODULE_menus_SRC = $(libqml_module_menus_a_QML) $(libqml_module_menus_a_Sing
 QML_MODULE_menus_NODIST_EXTRA = menus/qmlcache_loader.cpp
 QML_MODULE_network_SRC = $(libqml_module_network_a_QML) $(libqml_module_network_a_Singleton_QML)
 QML_MODULE_network_NODIST_EXTRA = network/qmlcache_loader.cpp
+QML_MODULE_btsearch_SRC = $(libqml_module_btsearch_a_QML) $(libqml_module_btsearch_a_Singleton_QML)
+QML_MODULE_btsearch_NODIST_EXTRA = btsearch/qmlcache_loader.cpp
 QML_MODULE_player_SRC = $(libqml_module_player_a_QML) $(libqml_module_player_a_Singleton_QML)
 QML_MODULE_player_NODIST_EXTRA = player/qmlcache_loader.cpp
 QML_MODULE_playercontrols_SRC = $(libqml_module_playercontrols_a_QML) $(libqml_module_playercontrols_a_Singleton_QML)
@@ -1473,7 +1493,8 @@ libqt_plugin_la_QML_MODULES = \
 	playlist \
 	style \
 	util \
-	widgets
+	widgets \
+	btsearch
 
 # qmlcachegen must be provided every other module within each module because of dependency:
 QML_CACHEGEN_EXTRA_ARGS = -I $(builddir)/qmlimportdir
@@ -1493,6 +1514,7 @@ libqt_plugin_la_ALL_QML = \
 	$(libqml_module_util_a_QML) \
 	$(libqml_module_util_a_Singleton_QML) \
 	$(libqml_module_widgets_a_QML)
+	$(libqml_module_btsearch_a_QML)
 
 # Shaders:
 libqt_plugin_la_SHADER_FRAG = shaders/FadingEdge.frag \
@@ -2000,6 +2022,29 @@ test_ml_model_LDADD = $(QT_QTEST_COMMON_ldadd)
 test_ml_model_LDFLAGS = $(QT_QTEST_COMMON_ldflags)
 check_PROGRAMS += test_ml_model
 TESTS += test_ml_model
+
+# test_btsearch
+
+test_btsearch_SOURCES = \
+	tests/test_btsearch.cpp \
+	util/torrent.hpp \
+	btsearch/btsearchresult.cpp btsearch/btsearchresult.hpp \
+	btsearch/btsearchprovider.cpp btsearch/btsearchprovider.hpp \
+	btsearch/btsearchproviders.cpp btsearch/btsearchproviders.hpp \
+	btsearch/btsearchmodel.cpp btsearch/btsearchmodel.hpp
+
+nodist_test_btsearch_SOURCES = \
+	tests/test_btsearch.moc \
+	btsearch/btsearchmodel.moc.cpp
+
+BUILT_SOURCES += tests/test_btsearch.moc
+CLEANFILES += tests/test_btsearch.moc tests/test_btsearch.moc.json
+test_btsearch_CPPFLAGS = $(QT_QTEST_COMMON_cppflags)
+test_btsearch_CXXFLAGS = $(QT_QTEST_COMMON_cxxflags)
+test_btsearch_LDADD = $(QT_QTEST_COMMON_ldadd)
+test_btsearch_LDFLAGS = $(QT_QTEST_COMMON_ldflags)
+check_PROGRAMS += test_btsearch
+TESTS += test_btsearch
 
 # test_renderer_manager_model
 

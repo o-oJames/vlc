@@ -28,6 +28,7 @@
 
 #include <QTimer>
 #include <QUrl>
+#include <QVariant>
 #include <QByteArray>
 #include <QPair>
 
@@ -55,6 +56,8 @@ public:
     void UpdateArt( input_item_t *p_item );
     void UpdateMeta( input_item_t *p_item );
     void UpdateInfo( input_item_t *p_item );
+    void UpdateTorrentInfo();
+    void resetTorrent();
     void UpdateStats( const input_stats_t& stats );
     void UpdateProgram(vlc_player_list_action action, const vlc_player_program *prgm);
     void UpdateVouts(vout_thread_t **vouts, size_t i_vouts, vlc_player_vout_action action);
@@ -200,6 +203,14 @@ public:
     QString m_album;
     QUrl m_artwork;
     QUrl m_url;
+
+    //torrent
+    bool m_isTorrent = false;
+    double m_torrentPercent = 0.;
+    QVariantList m_torrentMap;
+    QString m_torrentStats;
+    QString m_torrentMapRaw;
+    QTimer m_torrent_timer;
 
     mutable std::optional<QPair<QByteArray, size_t>> m_syltRaw;
     mutable std::optional<QList<TimedText>> m_syltLyrics;

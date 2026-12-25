@@ -54,7 +54,8 @@ public:
         AlbumRole,
         ArtworkRole,
         UrlRole,
-        PreparsedRole
+        PreparsedRole,
+        TorrentPercentRole
     };
     Q_ENUM(Roles);
 

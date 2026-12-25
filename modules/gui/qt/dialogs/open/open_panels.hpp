@@ -57,6 +57,7 @@ enum
 };
 
 class QWidget;
+class TorrentOptionsWidget;
 class QLineEdit;
 class QString;
 class QEvent;
@@ -134,6 +135,7 @@ private:
     QList<QUrl> urlList;
     QUrl subUrl; //url for subtitle
     FileOpenBox *dialogBox;
+    TorrentOptionsWidget *torrentOptions;
     void BuildOldPanel();
 public slots:
     void updateMRL() override;
@@ -156,6 +158,7 @@ public:
 private:
     Ui::OpenNetwork ui;
     bool b_recentList;
+    TorrentOptionsWidget *torrentOptions;
 public slots:
     void updateMRL() override;
     void clearHistory();

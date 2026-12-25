@@ -533,6 +533,28 @@ private slots:
     }
 
 
+    void testExpandDiscover() {
+        initWithMedialib(true);
+        QVERIFY(m_model->setData(m_model->index(4), true, NavigationModel::EXPANDED));
+
+        QCOMPARE(m_model->rowCount(), 8);
+        VERIFY_INSERTED(5, 7);
+        VERIFY_NOT_REMOVED;
+
+        int i = 0;
+        COMPARE_ROW(i++, "Home", Leaf);
+        COMPARE_ROW(i++, "Video", Closed);
+        COMPARE_ROW(i++, "Music", Closed);
+        COMPARE_ROW(i++, "Browse", Leaf);
+        COMPARE_ROW(i++, "Discover", Opened);
+        {
+            COMPARE_ROW(i++, "Services", Leaf);
+            COMPARE_ROW(i++, "URL", Leaf);
+            COMPARE_ROW(i++, "BT Search", Leaf);
+        }
+    }
+
+
 private:
     std::unique_ptr<VLCTestingEnv> m_env;
     std::unique_ptr<NavigationModel> m_model;

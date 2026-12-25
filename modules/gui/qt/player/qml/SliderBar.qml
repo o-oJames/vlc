@@ -87,6 +87,9 @@ T.ProgressBar {
         if (Player.hasChapters)
             _text += " - " + Player.chapters.getNameAtPosition(control._tooltipPosition)
 
+        if (Player.isTorrent)
+            _text += " · " + Math.round(Player.torrentPercent) + "% downloaded"
+
         return _text
     }
 
@@ -321,6 +324,30 @@ T.ProgressBar {
             color: control.backgroundColor
             anchors.fill: parent
             radius: implicitHeight
+        }
+
+        // Downloaded-piece overlay for torrent streams. Each range is a
+        // normalized [start, end) portion of the file already available, so
+        // the user can see where seeking will be instant.
+        Repeater {
+            id: torrentMapRptr
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: control.barHeight
+            visible: Player.isTorrent && !Player.hasChapters
+            model: Player.torrentMap
+
+            Rectangle {
+                required property var modelData
+                readonly property real startPosition: modelData.start ?? 0.0
+                readonly property real endPosition: modelData.end ?? 0.0
+                x: sliderRect.width * startPosition
+                width: Math.max(0, sliderRect.width * (endPosition - startPosition))
+                height: control.barHeight
+                radius: control._seekPointsRadius
+                color: control.Theme.fg.neutral
+                opacity: 0.55
+            }
         }
 
         Repeater {

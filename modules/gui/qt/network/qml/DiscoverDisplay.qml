@@ -38,6 +38,10 @@ Widgets.PageLoader {
             displayText: qsTr("URL"),
             name: "url",
             url: "qrc:///qt/qml/VLC/Network/DiscoverUrlDisplay.qml"
+        }, {
+            displayText: qsTr("BT Search"),
+            name: "btsearch",
+            url: "qrc:///qt/qml/VLC/BTSearch/BTSearchDisplay.qml"
         }
     ]
 

@@ -289,6 +289,7 @@ public:
         discoverEntry.children.emplace_back(qtr("Services"), "services");
 
         discoverEntry.children.emplace_back(qtr("URL"), "url");
+        discoverEntry.children.emplace_back(qtr("BT Search"), "btsearch");
         m_model.children.push_back(std::move(discoverEntry));
 
         m_model.visibleChildren = m_model.children.size();

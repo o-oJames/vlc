@@ -72,6 +72,33 @@ QUrl PlaylistItem::getUrl() const
     return d->url;
 }
 
+int PlaylistItem::getTorrentPercent() const
+{
+    return d->torrentPercent;
+}
+
+bool PlaylistItem::refreshTorrentPercent()
+{
+    input_item_t *media = inputItem();
+    if (!media)
+        return false;
+    int percent = -1;
+    {
+        vlc_mutex_locker locker(&media->lock);
+        char *pct = input_item_GetInfoLocked(media, ".torrent", "percent");
+        if (pct)
+        {
+            if (*pct)
+                percent = QString::fromUtf8(pct).toInt();
+            free(pct);
+        }
+    }
+    if (percent == d->torrentPercent)
+        return false;
+    d->torrentPercent = percent;
+    return true;
+}
+
 void PlaylistItem::sync() {
     input_item_t *media = inputItem();
     assert(media);
@@ -88,6 +115,17 @@ void PlaylistItem::sync() {
         d->artist  = vlc_meta_Get(media->p_meta, vlc_meta_Artist);
         d->album   = vlc_meta_Get(media->p_meta, vlc_meta_Album);
         d->artwork = vlc_meta_Get(media->p_meta, vlc_meta_ArtworkURL);
+    }
+
+    d->torrentPercent = -1;
+    {
+        char *pct = input_item_GetInfoLocked(media, ".torrent", "percent");
+        if (pct)
+        {
+            if (*pct)
+                d->torrentPercent = QString::fromUtf8(pct).toInt();
+            free(pct);
+        }
     }
 
     if (d->title.isNull())

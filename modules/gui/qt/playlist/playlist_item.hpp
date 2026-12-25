@@ -59,6 +59,7 @@ public:
     Q_PROPERTY(QUrl artwork READ getArtwork CONSTANT  FINAL)
     Q_PROPERTY(VLCDuration duration READ getDuration CONSTANT  FINAL)
     Q_PROPERTY(QUrl url READ getUrl CONSTANT  FINAL)
+    Q_PROPERTY(int torrentPercent READ getTorrentPercent CONSTANT FINAL)
 
     PlaylistItem(vlc_playlist_item_t *item = nullptr);
 
@@ -92,6 +93,9 @@ public:
 
     QUrl getUrl() const;
 
+    int getTorrentPercent() const;
+    bool refreshTorrentPercent();
+
 
     void sync();
 
@@ -110,6 +114,8 @@ private:
         VLCDuration duration;
 
         QUrl url;
+
+        int torrentPercent = -1;
     };
 
     QExplicitlySharedDataPointer<Data> d;

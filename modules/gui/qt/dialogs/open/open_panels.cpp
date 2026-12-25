@@ -37,6 +37,8 @@
 #include "dialogs/open/open.hpp"
 #include "dialogs/dialogs_provider.hpp" /* Open Subtitle file */
 #include "util/qt_dirs.hpp"
+#include "dialogs/open/torrent_options.hpp"
+#include "util/torrent.hpp"
 #include "util/validators.hpp"
 #include "util/colorizedsvgicon.hpp"
 #include <vlc_intf_strings.h>
@@ -108,6 +110,12 @@ FileOpenPanel::FileOpenPanel( QWidget *_parent, qt_intf_t *_p_intf ) :
 
     connect( ui.fileListWidg, &QListWidget::itemChanged, this, &FileOpenPanel::updateMRL );
     connect( ui.subInput, &QLineEdit::textChanged, this, &FileOpenPanel::updateMRL );
+
+    torrentOptions = new TorrentOptionsWidget( this );
+    ui.gridLayout->addWidget( torrentOptions, 2, 0 );
+    connect( torrentOptions, &TorrentOptionsWidget::optionsChanged,
+             this, &FileOpenPanel::updateMRL );
+
     updateButtons();
 }
 
@@ -292,6 +300,14 @@ void FileOpenPanel::updateMRL()
         mrl.append( " :sub-file=" + colon_escape( toNativeSeparators( subUrl.toLocalFile() ) ) );
     }
 
+    /* Torrent options (shown when a .torrent file is selected) */
+    bool isTorrent = false;
+    for( const QString &f : fileList )
+        if( vlc::qt::torrent::isTorrentMRL( f ) ) { isTorrent = true; break; }
+    torrentOptions->setTorrentVisible( isTorrent );
+    if( isTorrent )
+        mrl.append( torrentOptions->options() );
+
     emit methodChanged( "file-caching" );
     emit mrlUpdated( fileList, mrl );
 }
@@ -312,6 +328,7 @@ void FileOpenPanel::clear()
     ui.subInput->clear();
     urlList.clear();
     subUrl = QUrl();
+    torrentOptions->setTorrentVisible( false );
 }
 
 /* Update buttons depending on current selection */
@@ -722,6 +739,12 @@ NetOpenPanel::NetOpenPanel( QWidget *_parent, qt_intf_t *_p_intf ) :
 
     /* QComboBox is by default case insensitive when editable */
     ui.urlComboBox->completer()->setCaseSensitivity( Qt::CaseSensitive );
+
+    torrentOptions = new TorrentOptionsWidget( this );
+    layout()->addWidget( torrentOptions );
+    connect( torrentOptions, &TorrentOptionsWidget::optionsChanged,
+             this, &NetOpenPanel::updateMRL );
+
     ui.urlComboBox->setFocus();
 }
 
@@ -746,6 +769,7 @@ NetOpenPanel::~NetOpenPanel()
 void NetOpenPanel::clear()
 {
     ui.urlComboBox->lineEdit()->clear();
+    torrentOptions->setTorrentVisible( false );
 }
 
 void NetOpenPanel::onAccept()
@@ -776,7 +800,11 @@ void NetOpenPanel::updateMRL()
         free( uri );
     }
 
-    emit mrlUpdated( url.isEmpty() ? QStringList{} : QStringList{ url }, "" );
+    const bool isTorrent = vlc::qt::torrent::isTorrentMRL( url );
+    torrentOptions->setTorrentVisible( isTorrent );
+    const QString opts = isTorrent ? torrentOptions->options() : QString();
+
+    emit mrlUpdated( url.isEmpty() ? QStringList{} : QStringList{ url }, opts );
 }
 
 void NetOpenPanel::clearHistory()

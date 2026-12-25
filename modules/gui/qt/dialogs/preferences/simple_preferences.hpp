@@ -57,6 +57,7 @@ enum {
     SPrefsInputAndCodecs,
     SPrefsHotkeys,
     SPrefsMediaLibrary,
+    SPrefsTorrent,
     SPrefsMax
 };
 #define SPrefsDefaultCat SPrefsInterface

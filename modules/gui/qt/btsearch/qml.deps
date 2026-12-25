@@ -1,0 +1,10 @@
+btsearch/qmldir.qrc: btsearch/qmldir
+btsearch/res.qrc btsearch/qmldir: btsearch/qml_modules.stamp btsearch/plugins.qmltypes
+btsearch/metatypes.moc.json: btsearch/metatypes.stamp
+btsearch/plugins.qmltypes: btsearch/qmltypes.stamp
+btsearch/qmlcachegen.rsp: $(builddir)/btsearch/res.qrc
+btsearch/qmlcache_loader.cpp: btsearch/qmlcachegen.rsp
+btsearch/qmlassets.cpp: $(builddir)/btsearch/qmldir.qrc $(builddir)/btsearch/res.qrc
+btsearch/qmlassets.cpp: $(libqml_module_btsearch_a_QML) $(libqml_module_btsearch_a_Singleton_QML)
+$(libqml_module_btsearch_a_QML:.qml=.cpp) $(libqml_module_btsearch_a_Singleton_QML:.qml=.cpp): $(builddir)/btsearch/res.qrc
+$(libqml_module_btsearch_a_QML:.qml=.cpp) $(libqml_module_btsearch_a_Singleton_QML:.qml=.cpp): $(builddir)/dialogs/qmldir $(builddir)/maininterface/qmldir $(builddir)/medialibrary/qmldir $(builddir)/menus/qmldir $(builddir)/network/qmldir $(builddir)/player/qmldir $(builddir)/playercontrols/qmldir $(builddir)/playlist/qmldir $(builddir)/style/qmldir $(builddir)/util/qmldir $(builddir)/widgets/qmldir $(builddir)/btsearch/qmldir

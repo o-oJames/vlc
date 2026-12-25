@@ -22,6 +22,8 @@
 
 #include "playlist_model.hpp"
 
+#include <QTimer>
+
 namespace vlc {
 namespace playlist {
 
@@ -55,6 +57,9 @@ public:
     void notifyItemsChanged(int index, int count,
                             const QVector<int> &roles = {});
 
+    void updateTorrentWatch();
+    void refreshTorrentProgress();
+
     vlc_playlist_t* m_playlist = nullptr;
     vlc_playlist_listener_id *m_listener = nullptr;
 
@@ -63,6 +68,9 @@ public:
     ssize_t m_current = -1;
 
     VLCDuration m_duration = VLCDuration{};
+
+    QTimer m_torrent_timer;
+    bool m_hasTorrent = false;
 };
 
 } //namespace playlist

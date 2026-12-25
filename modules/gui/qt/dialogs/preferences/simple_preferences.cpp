@@ -45,6 +45,8 @@
 #include <QButtonGroup>
 #include <QSignalMapper>
 #include <QVBoxLayout>
+#include <QFormLayout>
+#include <QLineEdit>
 #include <QScrollArea>
 
 #include <QStyleFactory>
@@ -263,6 +265,8 @@ SPrefsCatList::SPrefsCatList( qt_intf_t *_p_intf, QWidget *_parent ) :
     addCategory( qfut(HOTKEYS_TITLE), qfut(HOTKEYS_TOOLTIP), ":/prefsmenu/spref_hotkeys.png", SPrefsHotkeys );
     if ( vlc_ml_instance_get( p_intf ) != nullptr )
         addCategory( qfut(ML_TITLE), qfut(ML_TOOLTIP), ":/prefsmenu/spref_medialibrary.png", SPrefsMediaLibrary );
+    if ( config_FindConfig( "torrent-save-path" ) != nullptr )
+        addCategory( qtr("Torrent"), qtr("BitTorrent streaming settings"), ":/prefsmenu/spref_input.png", SPrefsTorrent );
 
     qobject_cast<QToolButton*>(mapper->mapping(SPrefsInterface))->setChecked(true);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -1060,6 +1064,43 @@ SPrefsPanel::SPrefsPanel( qt_intf_t *_p_intf, QWidget *_parent,
                 ui.mlGroupBox->hide( );
             }
 
+            break;
+        }
+
+        /********************************
+         * TORRENT Panel Implementation *
+         ********************************/
+        case SPrefsTorrent:
+        {
+            panel_label->setText( qtr("Torrent Settings") );
+            QVBoxLayout *torrentLayout = new QVBoxLayout( panel );
+
+            QCheckBox *memoryOnly = new QCheckBox( qtr("Play in memory only (don't save to disk)"), panel );
+            configBool( "torrent-memory-only", memoryOnly );
+            torrentLayout->addWidget( memoryOnly );
+
+            QCheckBox *keepDownload = new QCheckBox( qtr("Keep downloaded data after playback"), panel );
+            configBool( "torrent-keep-download", keepDownload );
+            torrentLayout->addWidget( keepDownload );
+
+            QFormLayout *form = new QFormLayout();
+
+            QSpinBox *downRate = new QSpinBox( panel );
+            downRate->setRange( 0, 1000000 );
+            configGeneric<IntegerConfigControl>( "torrent-download-rate", nullptr, downRate );
+            form->addRow( qtr("Maximum download rate (KiB/s, 0 = unlimited)"), downRate );
+
+            QSpinBox *upRate = new QSpinBox( panel );
+            upRate->setRange( 0, 1000000 );
+            configGeneric<IntegerConfigControl>( "torrent-upload-rate", nullptr, upRate );
+            form->addRow( qtr("Maximum upload rate (KiB/s, 0 = unlimited)"), upRate );
+
+            QLineEdit *savePath = new QLineEdit( panel );
+            configGeneric<StringConfigControl>( "torrent-save-path", nullptr, savePath );
+            form->addRow( qtr("Download folder"), savePath );
+
+            torrentLayout->addLayout( form );
+            torrentLayout->addStretch();
             break;
         }
     }

@@ -15,7 +15,7 @@ qt6_dep = dependency('qt6',
     version: '>=6.8',
     modules: [
         'Core', 'Gui', 'Widgets', 'Qml',
-        'Quick', 'QuickControls2'
+        'Quick', 'QuickControls2', 'Network'
         ],
     private_headers: true,
     required: get_option('qt'))
@@ -53,6 +53,7 @@ moc_headers = files(
     'dialogs/messages/messages.hpp',
     'dialogs/open/open.hpp',
     'dialogs/open/open_panels.hpp',
+    'dialogs/open/torrent_options.hpp',
     'dialogs/open/openurl.hpp',
     'dialogs/plugins/plugins.hpp',
     'dialogs/podcast/podcast_configuration.hpp',
@@ -126,6 +127,7 @@ moc_headers = files(
     'playlist/playlist_controller.hpp',
     'playlist/playlist_item.hpp',
     'playlist/playlist_model.hpp',
+    'btsearch/btsearchmodel.hpp',
     'util/asynctask.hpp',
     'util/accessible_compat_attached.hpp',
     'util/audio_device_model.hpp',
@@ -253,6 +255,8 @@ qt_plugin_sources = files(
     'dialogs/open/open.hpp',
     'dialogs/open/open_panels.cpp',
     'dialogs/open/open_panels.hpp',
+    'dialogs/open/torrent_options.cpp',
+    'dialogs/open/torrent_options.hpp',
     'dialogs/open/openurl.cpp',
     'dialogs/open/openurl.hpp',
     'dialogs/plugins/plugins.cpp',
@@ -435,6 +439,14 @@ qt_plugin_sources = files(
     'playlist/playlist_model.cpp',
     'playlist/playlist_model.hpp',
     'playlist/playlist_model_p.hpp',
+    'btsearch/btsearchresult.cpp',
+    'btsearch/btsearchresult.hpp',
+    'btsearch/btsearchprovider.cpp',
+    'btsearch/btsearchprovider.hpp',
+    'btsearch/btsearchproviders.cpp',
+    'btsearch/btsearchproviders.hpp',
+    'btsearch/btsearchmodel.cpp',
+    'btsearch/btsearchmodel.hpp',
     'util/asynctask.hpp',
     'util/accessible_compat_attached.cpp',
     'util/accessible_compat_attached.hpp',
@@ -732,6 +744,15 @@ qml_modules += {
         'network/qml/ServicesHomeDisplay.qml',
         'network/qml/ServicesManage.qml',
         'network/qml/ServicesSources.qml'
+    ),
+}
+
+qml_modules += {
+    'name' : 'VLC.BTSearch',
+    'target' : 'btsearch',
+    'outdir' : 'VLC/BTSearch',
+    'sources': files(
+        'btsearch/qml/BTSearchDisplay.qml'
     ),
 }
 

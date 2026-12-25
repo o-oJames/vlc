@@ -62,6 +62,9 @@ T.Control {
     required property vlcDuration duration
     required property bool preparsed
 
+    // Optional: torrent download progress (-1 when not a torrent)
+    property int torrentPercent: -1
+
     // Optional
     property var contextMenu
 
@@ -289,7 +292,14 @@ T.Control {
 
                 Layout.fillWidth: true
 
-                text: delegate.artist || (delegate.title.length === 0 ? delegate.url : "")
+                text: {
+                    let sub = delegate.artist || (delegate.title.length === 0 ? delegate.url : "")
+                    if (delegate.torrentPercent >= 0) {
+                        const pct = delegate.torrentPercent + "% " + qsTr("downloaded")
+                        sub = sub.length ? sub + " · " + pct : pct
+                    }
+                    return sub
+                }
                 color: delegate.Theme.fg.primary
             }
         }

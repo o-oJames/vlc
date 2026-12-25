@@ -179,5 +179,3 @@ CLEANFILES += widgets/ProgressBarExt.qml
 CLEANFILES += qmlimportdir/VLC/Widgets/ProgressBarExt.qml
 CLEANFILES += widgets/DefaultShaderEffect.qml
 CLEANFILES += qmlimportdir/VLC/Widgets/DefaultShaderEffect.qml
-CLEANFILES += widgets/ShaderEffectExt.qml
-CLEANFILES += qmlimportdir/VLC/Widgets/ShaderEffectExt.qml

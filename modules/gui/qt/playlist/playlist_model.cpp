@@ -22,6 +22,7 @@
 
 #include "playlist_model.hpp"
 #include "playlist_model_p.hpp"
+#include "util/torrent.hpp"
 #include <algorithm>
 #include <cassert>
 #include "util/shared_input_item.hpp"
@@ -121,6 +122,7 @@ on_playlist_items_updated(vlc_playlist_t *playlist, size_t index,
         for (int i = 0; i < count; ++i)
             that->m_items[index + i] = updated[i]; /* sync metadata */
         that->notifyItemsChanged(index, count);
+        that->updateTorrentWatch();
     });
 }
 
@@ -160,6 +162,9 @@ static const struct vlc_playlist_callbacks playlist_callbacks = []{
 PlaylistListModelPrivate::PlaylistListModelPrivate(PlaylistListModel* playlistListModel)
     : q_ptr(playlistListModel)
 {
+    m_torrent_timer.setInterval(400);
+    m_torrent_timer.setTimerType(Qt::CoarseTimer);
+    QObject::connect(&m_torrent_timer, &QTimer::timeout, q_ptr, [this]() { refreshTorrentProgress(); });
 }
 
 PlaylistListModelPrivate::~PlaylistListModelPrivate()
@@ -188,6 +193,7 @@ void PlaylistListModelPrivate::onItemsReset(const QVector<PlaylistItem>&& newCon
     }
 
     emit q->countChanged(m_items.size());
+    updateTorrentWatch();
 }
 
 void PlaylistListModelPrivate::onItemsAdded(const QVector<PlaylistItem>&& added, size_t index)
@@ -205,6 +211,7 @@ void PlaylistListModelPrivate::onItemsAdded(const QVector<PlaylistItem>&& added,
     }
 
     emit q->countChanged(m_items.size());
+    updateTorrentWatch();
 }
 
 void PlaylistListModelPrivate::onItemsMoved(size_t index, size_t count, size_t target)
@@ -251,6 +258,7 @@ void PlaylistListModelPrivate::onItemsRemoved(size_t index, size_t count)
     }
 
     emit q->countChanged(m_items.size());
+    updateTorrentWatch();
 }
 
 
@@ -261,6 +269,41 @@ PlaylistListModelPrivate::notifyItemsChanged(int idx, int count, const QVector<i
     QModelIndex first = q->index(idx, 0);
     QModelIndex last = q->index(idx + count - 1);
     emit q->dataChanged(first, last, roles);
+}
+
+void PlaylistListModelPrivate::updateTorrentWatch()
+{
+    bool has = false;
+    for (const auto &item : m_items)
+    {
+        if (vlc::qt::torrent::isTorrentMRL(item.getUrl().toString()))
+        {
+            has = true;
+            break;
+        }
+    }
+    m_hasTorrent = has;
+    if (has && !m_torrent_timer.isActive())
+        m_torrent_timer.start();
+    else if (!has && m_torrent_timer.isActive())
+        m_torrent_timer.stop();
+}
+
+void PlaylistListModelPrivate::refreshTorrentProgress()
+{
+    if (!m_hasTorrent)
+    {
+        m_torrent_timer.stop();
+        return;
+    }
+    for (int i = 0; i < m_items.size(); ++i)
+    {
+        PlaylistItem &item = m_items[i];
+        if (!vlc::qt::torrent::isTorrentMRL(item.getUrl().toString()))
+            continue;
+        if (item.refreshTorrentPercent())
+            notifyItemsChanged(i, 1, {PlaylistListModel::TorrentPercentRole});
+    }
 }
 
 // public API
@@ -294,7 +337,8 @@ PlaylistListModel::roleNames() const
         { ArtistRole , QByteArrayLiteral("artist") },
         { AlbumRole  , QByteArrayLiteral("album") },
         { ArtworkRole, QByteArrayLiteral("artwork") },
-        { UrlRole, QByteArrayLiteral("url") }
+        { UrlRole, QByteArrayLiteral("url") },
+        { TorrentPercentRole, QByteArrayLiteral("torrentPercent") }
     };
 }
 
@@ -507,6 +551,8 @@ PlaylistListModel::data(const QModelIndex &index, int role) const
         return d->m_items[row].getUrl();
     case PlaylistListModel::PreparsedRole:
         return d->m_items[row].preparsed();
+    case PlaylistListModel::TorrentPercentRole:
+        return d->m_items[row].getTorrentPercent();
     default:
         return {};
     }
