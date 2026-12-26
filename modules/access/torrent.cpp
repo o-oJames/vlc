@@ -343,6 +343,15 @@ constexpr int BG_DEADLINE_STEP_MS = 150;
  * poll) and the window size (needs the media duration, refreshed rarely). */
 constexpr int FOCUS_INTERVAL_MS = 250;
 constexpr int WINDOW_INTERVAL_MS = 1000;
+/* How often the play-window deadlines are re-stated (see ReassertPlayWindow). */
+constexpr int REASSERT_INTERVAL_MS = 500;
+
+/* Depth of the per-peer request queue, in 16 KiB blocks. A bulk client keeps
+ * seconds of requests in flight, so a change of download focus would only be
+ * honoured once that backlog is served. Keep it shallow: the focus (and a
+ * seek) then takes effect almost immediately. */
+constexpr int REQUEST_QUEUE_BLOCKS = 128; /* 2 MiB per peer */
+constexpr int REQUEST_QUEUE_SECONDS = 1;
 
 /* Tail prefetch: container indexes usually sit at the end of the file. */
 constexpr size_t TAIL_BYTES = 2 * 1024 * 1024;
@@ -568,6 +577,13 @@ struct Session
         pack.set_int(lt::settings_pack::connection_speed, 200);
         pack.set_int(lt::settings_pack::torrent_connect_boost, 60);
         pack.set_int(lt::settings_pack::peer_connect_timeout, 5);
+        /* Stream, do not bulk-download: a short request queue is what makes
+         * the piece deadlines above actually steer the traffic, especially
+         * right after a seek. */
+        pack.set_int(lt::settings_pack::request_queue_time,
+                     REQUEST_QUEUE_SECONDS);
+        pack.set_int(lt::settings_pack::max_out_request_queue,
+                     REQUEST_QUEUE_BLOCKS);
         return pack;
     }
 
@@ -846,6 +862,7 @@ struct access_sys_t
     int buffer_seconds = 20; /* configured playback buffer window */
     vlc_tick_t window_date = 0; /* last play-window sizing */
     vlc_tick_t focus_date = 0; /* last download-focus evaluation */
+    vlc_tick_t reassert_date = 0; /* last play-window deadline re-statement */
     bool background = false; /* background deadlines are currently applied */
     std::set<int> bg_pieces; /* pieces claimed for background work */
     int deadline_first = 0, deadline_last = 0; /* half-open piece window */
@@ -1039,6 +1056,29 @@ static void UpdateDeadlines(access_sys_t *sys, int cur)
     sys->deadline_last = last;
 }
 
+/* Re-states the deadlines of the play window. libtorrent applies file
+ * priorities asynchronously (prioritize_files() may move data to and from the
+ * partfile) and re-applies piece priorities when that finishes, which drops
+ * deadlines set in the meantime. Without this, a window that does not move --
+ * exactly the case where playback is waiting for its first pieces -- would
+ * silently lose the focus and the swarm would go back to rarest-first.
+ * Called with the session mutex held. */
+static void ReassertPlayWindow(access_sys_t *sys)
+{
+    const vlc_tick_t now = vlc_tick_now();
+    if (sys->reassert_date != 0 &&
+        now - sys->reassert_date < VLC_TICK_FROM_MS(REASSERT_INTERVAL_MS))
+        return;
+    sys->reassert_date = now;
+
+    const int64_t pos = sys->file_offset + sys->offset;
+    const int cur = static_cast<int>(pos / sys->piece_length);
+    TorrentEntry &entry = *sys->entry;
+    for (int p = sys->deadline_first; p < sys->deadline_last; p++)
+        entry.handle.set_piece_deadline(lt::piece_index_t(p),
+                                        std::max(0, p - cur) * PLAY_DEADLINE_STEP_MS);
+}
+
 /* Drops cached pieces far away from the read position. */
 static void EvictCache(TorrentEntry &entry, int cur, int readahead)
 {
@@ -1113,6 +1153,9 @@ static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
         /* Wait for the alert thread (piece download / disk read completion). */
         s.cond.wait_for(lock, std::chrono::milliseconds(100));
         s.ReportProxyError(VLC_OBJECT(access));
+        /* The read is stuck on this piece, so the window is not moving and
+         * nothing else would re-state its deadlines. */
+        ReassertPlayWindow(sys);
 
         /* Drop the global mutex across the blocking status() round-trip and the
          * input-item updates: holding it here stalls the alert thread and every
@@ -1275,9 +1318,12 @@ static void RefreshFocus(stream_t *access, access_sys_t *sys, bool force)
         ? static_cast<uint64_t>(sys->size - sys->offset) : 0;
     const uint64_t need = std::min(left, sys->window_bytes);
     const uint64_t avail = ContiguousBytes(sys, CachedStatus(sys), need);
+    const bool focus = avail < need;
 
     std::lock_guard<std::mutex> lock(sys->session->mutex);
-    SetBackground(access, sys, avail >= need);
+    SetBackground(access, sys, !focus);
+    if (focus)
+        ReassertPlayWindow(sys);
 }
 
 static ssize_t Read(stream_t *access, void *buf, size_t len)

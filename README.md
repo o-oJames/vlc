@@ -43,15 +43,18 @@ platform still builds with or without them.
   torrent is listed as a playlist (sub)item, so multi-file torrents play like
   a playlist.
 - **Progressive ("on air") playback.** Playback starts as soon as the first
-  pieces arrive. The head of the file and a read-ahead window are prioritized,
-  and the file tail is prefetched early because container indexes (MP4 `moov`,
-  MKV cues, AVI index) usually live at the end.
+  pieces arrive. The download stays focused on the current playback position:
+  a window of `torrent-buffer-window` seconds of media (20 by default) is
+  fetched first, and only when it is complete does the rest of the torrent
+  (file tail with the container index, next playlist file) get bandwidth.
+  Seeking moves the window — and the focus — to the new position at once.
 - **Loading feedback.** A cancellable progress dialog shows download
   percentage, rate, peer count and estimated time to playback, and the seek
   bar marks which parts are already downloaded and can be seeked to instantly.
 - **Fast switching.** The swarm and on-disk data are kept warm between files
-  of the same torrent, the next file is prefetched in the background at low
-  priority, and resume data is saved to avoid re-checking/re-downloading.
+  of the same torrent, the next file is prefetched in the background once the
+  playback window is full, and resume data is saved to avoid
+  re-checking/re-downloading.
 - **RAM-only mode** (`torrent-memory-only`): buffer entirely in memory, with
   nothing written to disk.
 - **Reduced-resolution disk cache** (`torrent-cache-resolution`): optionally

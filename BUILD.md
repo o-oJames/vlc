@@ -186,10 +186,19 @@ Options (Preferences / command line):
 | `torrent-keep-download` | on | keep data on disk for replay |
 | `torrent-memory-only` | off | buffer in RAM only; nothing touches disk |
 | `torrent-cache-resolution` | 0 (original) | transcode the disk cache to this height (360/480/720/1080/1440/2160) |
+| `torrent-buffer-window` | 20 | seconds of media that must be downloaded ahead of the playback position before other parts of the torrent are fetched |
 
-Playback is progressive: the head of the file plus a read-ahead window
-is prioritized, and the file tail is prefetched early because container
-indexes (MP4 `moov`, MKV cues, AVI index) usually live at the end.
+Playback is progressive and the download always follows the playback
+position: a *play window* of `torrent-buffer-window` seconds of media (sized
+from the bitrate, 8 MiB until the duration is known) is downloaded first, with
+urgent piece deadlines ordered by distance from the read position. Only once
+that window is complete does the focus shift to the rest of the content — the
+file tail, where container indexes (MP4 `moov`, MKV cues, AVI index) usually
+live, and the head/tail of the next media file. As playback eats into the
+window, the background work is dropped again. A seek (time-bar click) moves the
+window to the new position immediately and gives it exclusive focus; the peer
+request queue is kept shallow so the shift is not delayed by blocks already
+queued for the old position.
 Magnet metadata is cached in the user cache dir (`torrents/`).
 
 ### Reduced-resolution disk cache
