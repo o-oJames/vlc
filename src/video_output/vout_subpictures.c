@@ -158,6 +158,7 @@ struct spu_private_t {
 
     /* */
     vlc_tick_t          last_sort_date;
+    int64_t             order;      /**< last i_order assigned to a subpicture */
     vout_thread_t       *vout;
 };
 
@@ -2013,6 +2014,7 @@ spu_t *spu_Create(vlc_object_t *object, vout_thread_t *vout)
     }
     /* */
     sys->last_sort_date = -1;
+    sys->order = 0;
     sys->vout = vout;
 
     if(vlc_clone(&sys->prerender.thread, spu_PrerenderThread, spu))
@@ -2215,6 +2217,14 @@ void spu_PutSubpicture(spu_t *spu, subpicture_t *subpic)
        but a pic without stop time must be ephemer */
     if(subpic->i_stop != VLC_TICK_INVALID && subpic->i_stop < subpic->i_start)
         subpic->b_ephemer = true;
+
+    /* Assign a unique increasing order to every subpicture (OSD subpictures
+     * created by vout_OSDText()/vout_OSDSlider()/... keep the default 0 from
+     * subpicture_New() otherwise). Display modules compare the rendered
+     * subpicture i_order to skip re-rendering unchanged content; without a
+     * fresh order, successive OSD updates (e.g. volume changes) would never
+     * be redrawn until the previous subpicture expires. */
+    subpic->i_order = ++sys->order;
 
     if (spu_channel_Push(channel, subpic, orgstart, orgstop))
     {

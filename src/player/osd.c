@@ -40,7 +40,7 @@ vlc_player_osd_HoldAll(vlc_player_t *player, size_t *count)
     {
         vout_FlushSubpictureChannel(vouts[i], VOUT_SPU_CHANNEL_OSD);
         vout_FlushSubpictureChannel(vouts[i], VOUT_SPU_CHANNEL_OSD_HSLIDER);
-        vout_FlushSubpictureChannel(vouts[i], VOUT_SPU_CHANNEL_OSD_HSLIDER);
+        vout_FlushSubpictureChannel(vouts[i], VOUT_SPU_CHANNEL_OSD_VSLIDER);
     }
     return vouts;
 }
@@ -166,7 +166,7 @@ vlc_player_osd_Volume(vlc_player_t *player, bool mute_action)
     {
         if (vlc_player_vout_IsFullscreen(player))
             vouts_osd_Slider(vouts, count, volume, OSD_VERT_SLIDER);
-        vouts_osd_Message(vouts, count, _("Volume: %ld%%"), volume);
+        vouts_osd_Message(vouts, count, _("Volume: %ld%%"), (long)volume);
     }
 
     vlc_player_osd_ReleaseAll(player, vouts, count);
