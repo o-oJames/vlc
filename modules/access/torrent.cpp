@@ -406,6 +406,10 @@ struct DeadlineUsers
 struct TorrentEntry
 {
     lt::torrent_handle handle;
+    /* Original add_torrent_params, kept so a re-add (eviction re-download)
+     * preserves the peer sources (trackers, URL/web seeds) that torrent_info
+     * alone does not carry. */
+    lt::add_torrent_params origin;
     unsigned refs = 0; /* number of open accesses */
     int num_files = 0;
     bool keep_data = false; /* sticky: an access wanted the payload kept on disk */
@@ -1203,14 +1207,20 @@ static int ReAddTorrent(stream_t *access, access_sys_t *sys)
     if (!ti)
         return -1;
 
-    lt::add_torrent_params params;
+    /* Start from the original params so trackers and URL/web seeds survive
+     * the re-add (torrent_info alone does not carry them); then claim only the
+     * pieces still resident in RAM so the evicted ones are re-requested. */
+    lt::add_torrent_params params = entry.origin;
     params.ti = std::const_pointer_cast<lt::torrent_info>(ti);
     params.save_path = sys->save_path;
+    params.have_pieces.clear();
     params.have_pieces.resize(ti->num_pieces());
     for (int p : io->ResidentPieces(sys->hash))
         if (p >= 0 && p < ti->num_pieces())
             params.have_pieces.set_bit(lt::piece_index_t(p));
+    params.unfinished_pieces.clear();
     params.flags &= ~lt::torrent_flags::paused;
+    params.flags &= ~lt::torrent_flags::seed_mode;
     params.flags |= lt::torrent_flags::auto_managed;
 
     msg_Dbg(access, "re-downloading %zu evicted piece(s) after a backward seek",
@@ -2114,6 +2124,7 @@ static int Open(vlc_object_t *obj)
             }
             sys->entry = std::make_shared<TorrentEntry>();
             sys->entry->handle = handle;
+            sys->entry->origin = params;
             s.torrents.emplace(sys->hash, sys->entry);
         }
         sys->entry->refs++;
