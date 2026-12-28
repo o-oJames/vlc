@@ -355,7 +355,20 @@ static int Open(vlc_object_t *p_this)
     }
 
     p_sys->p_original = p_demux->s;
-    p_sys->p_out = p_sys->p_original->out;
+    /* The underlying demuxer may itself be a demux filter (the torrent
+     * buffering filter is prepended by the access), and a demux filter's
+     * ->out is NULL. The real ES output shared by both branches lives at the
+     * bottom of the filter chain, so walk down to it. */
+    demux_t *p_out_owner = p_sys->p_original;
+    while (p_out_owner != NULL && p_out_owner->out == NULL)
+        p_out_owner = p_out_owner->s;
+    p_sys->p_out = p_out_owner != NULL ? p_out_owner->out : NULL;
+    if (p_sys->p_out == NULL)
+    {
+        free(psz_path);
+        free(p_sys);
+        return VLC_EGENERIC;
+    }
     p_sys->cache_out.cbs = &cache_es_cbs;
     p_sys->i_cache_end = ReadCacheDuration(psz_path);
     if (p_sys->i_cache_end == VLC_TICK_INVALID)
@@ -405,10 +418,17 @@ static void Close(vlc_object_t *p_this)
     free(p_sys);
 }
 
+#define CACHEPATH_TEXT N_("Torrent cache file path")
+#define CACHEPATH_LONGTEXT N_( \
+    "Reduced-resolution cache file played first, before switching to the " \
+    "original torrent payload. Set internally on cache playlist items; it " \
+    "must be a registered option so the input option parser keeps it.")
+
 vlc_module_begin()
     set_description(N_("Torrent cache-first demux filter"))
     set_subcategory(SUBCAT_INPUT_STREAM_FILTER)
     set_capability("demux_filter", 0)
+    add_string("torrent-cache-path", "", CACHEPATH_TEXT, CACHEPATH_LONGTEXT)
     set_callbacks(Open, Close)
     add_shortcut("torrent_cache")
 vlc_module_end()
