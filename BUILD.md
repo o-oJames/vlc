@@ -184,21 +184,31 @@ Options (Preferences / command line):
 | `torrent-download-rate` | 0 (unlimited) | max download rate, KiB/s |
 | `torrent-upload-rate` | 0 (unlimited) | max upload/seeding rate, KiB/s |
 | `torrent-keep-download` | on | keep data on disk for replay |
-| `torrent-memory-only` | off | buffer in RAM only; nothing touches disk |
-| `torrent-cache-resolution` | 0 (original) | transcode the disk cache to this height (360/480/720/1080/1440/2160) |
-| `torrent-buffer-window` | 20 | seconds of media that must be downloaded ahead of the playback position before other parts of the torrent are fetched |
+| `torrent-memory-only` | off | buffer the original in a sliding RAM window; nothing touches disk |
+| `torrent-cache-resolution` | 0 (original) | keep the original in RAM and transcode a reduced-resolution copy to disk at this height (360/480/720/1080/1440/2160) |
+| `torrent-buffer-window` | 20 | length of one buffer section; the RAM buffer keeps two sections ahead of playback and one behind |
 
 Playback is progressive and the download always follows the playback
-position: a *play window* of `torrent-buffer-window` seconds of media (sized
-from the bitrate, 8 MiB until the duration is known) is downloaded first, with
-urgent piece deadlines ordered by distance from the read position. Only once
-that window is complete does the focus shift to the rest of the content — the
-file tail, where container indexes (MP4 `moov`, MKV cues, AVI index) usually
-live, and the head/tail of the next media file. As playback eats into the
-window, the background work is dropped again. A seek (time-bar click) moves the
-window to the new position immediately and gives it exclusive focus; the peer
-request queue is kept shallow so the shift is not delayed by blocks already
-queued for the old position.
+position. The RAM buffer is managed in *sections* of `torrent-buffer-window`
+seconds of media (sized from the bitrate, 8 MiB until the duration is known):
+**two sections ahead** of the read position are kept downloaded, with urgent
+piece deadlines ordered by distance from the read position, and **one section
+behind** is retained so a modest backward seek is served from RAM. Already
+played sections further back are discarded from the RAM buffer, so memory use
+stays bounded while playing. Only once the two sections ahead are complete does
+the focus shift to the rest of the content — the file tail, where container
+indexes (MP4 `moov`, MKV cues, AVI index) usually live, and the head/tail of the
+next media file. As playback eats into the window, the background work is
+dropped again. A seek (time-bar click) moves the window to the new position
+immediately and gives it exclusive focus; the peer request queue is kept shallow
+so the shift is not delayed by blocks already queued for the old position.
+
+The original payload lives in this RAM window whenever *Play in memory only* is
+on, or a reduced-resolution disk cache is requested. libtorrent has no public
+per-piece "forget" call, so a backward seek beyond the retained section
+re-downloads the discarded pieces: the torrent is removed and re-added with
+resume data listing only the pieces still resident in RAM, which keeps those
+pieces and re-requests the discarded ones from the swarm.
 Magnet metadata is cached in the user cache dir (`torrents/`).
 
 ### Reduced-resolution disk cache
@@ -206,10 +216,11 @@ Magnet metadata is cached in the user cache dir (`torrents/`).
 When opening a `.torrent` or magnet link with disk caching enabled (i.e.
 *Play in memory only* is off), the Open dialog offers a **Cache resolution**
 popup. Choosing a height other than *Original* makes VLC transcode the media
-to that height while it plays, and keeps only the smaller transcoded copy in
-`<download dir>/.vlc-torrent-cache/`. The original torrent pieces are treated
-as temporary and removed after playback, so the retained disk footprint is the
-reduced-resolution cache rather than the full payload.
+to that height while it plays, and keeps the smaller transcoded copy in
+`<download dir>/.vlc-torrent-cache/`. The original torrent payload is buffered
+in the sliding RAM window (two sections ahead, one behind) and is **never
+written to disk**, so the only disk footprint is the reduced-resolution cache
+rather than the full payload.
 
 The transcode records a reusable time prefix in a `.idx` sidecar and writes a
 `.done` marker on a clean end-of-stream. **Partial caches are kept**: on a later

@@ -20,10 +20,24 @@
 
 /**
  * A libtorrent disk_interface implementation that keeps all torrent data in
- * RAM: nothing is ever written to disk. Used when the user opts out of
- * disk storage ("torrent-memory-only"). Modelled on libtorrent's
+ * RAM: nothing is ever written to disk. Used when the original payload is
+ * buffered in memory ("torrent-memory-only", or a reduced-resolution disk
+ * cache where only the transcoded copy goes to disk). Modelled on libtorrent's
  * examples/custom_storage.cpp: operations run synchronously on the network
  * thread and completion handlers are posted back to the io_context.
+ *
+ * The RAM buffer is bounded by the access module, which evicts already played
+ * pieces (see EvictPiece) as the playback window slides forward. libtorrent
+ * has no public per-piece "forget" call, so an evicted piece still shows as
+ * "have" in its bitfield; to re-download it after a backward seek the access
+ * removes and re-adds the torrent with resume data listing only the resident
+ * pieces (see ResidentPieces). For that re-add to keep the pieces still in
+ * RAM, the storage is persisted across remove/re-add keyed by info-hash and
+ * only released on an explicit delete_files.
+ *
+ * All state is guarded by a mutex: the async_* callbacks run on libtorrent's
+ * network thread while EvictPiece()/ResidentPieces() are called from the VLC
+ * input thread.
  */
 
 #ifndef VLC_TORRENT_MEMORY_HPP
@@ -45,6 +59,8 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <vector>
 
 namespace vlc_torrent {
@@ -60,21 +76,47 @@ public:
     lt::storage_holder new_torrent(lt::storage_params const &p,
                                    std::shared_ptr<void> const &owner) override
     {
+        std::lock_guard<std::mutex> lock(mutex_);
+        /* Reuse the RAM of a previous instance of the same torrent so a
+         * remove/re-add (used to re-download evicted pieces) keeps the pieces
+         * still resident. v2-only torrents report a zero v1 info-hash and
+         * cannot be keyed this way; they get a fresh storage each time. */
+        const lt::sha1_hash ih = p.info_hash;
+        const bool keyed = !ih.is_all_zeros();
+        if (keyed)
+        {
+            auto prev = by_hash_.find(ih);
+            if (prev != by_hash_.end())
+            {
+                auto it = storage_.find(prev->second);
+                if (it != storage_.end())
+                {
+                    it->second->owner = owner;
+                    it->second->files = &p.files;
+                    return lt::storage_holder(prev->second, *this);
+                }
+            }
+        }
         const lt::storage_index_t idx(next_++);
         auto st = std::make_unique<Storage>();
         st->owner = owner; /* keeps p.files alive */
         st->files = &p.files;
+        st->info_hash = ih;
         /* Pieces are allocated lazily on first write (see CopyIn) so memory
-         * usage stays proportional to the data actually downloaded, not to the
-         * combined size of every file in the torrent (which could be huge and
-         * include files that are never played). */
+         * usage stays proportional to the data actually downloaded. */
         storage_.emplace(idx, std::move(st));
+        if (keyed)
+            by_hash_[ih] = idx;
         return lt::storage_holder(idx, *this);
     }
 
     void remove_torrent(lt::storage_index_t idx) override
     {
-        storage_.erase(idx);
+        /* Keep the RAM: a remove may be followed by a re-add of the same
+         * torrent (eviction re-download). The data is released only by
+         * async_delete_files (session::delete_files) or EvictPiece. */
+        std::lock_guard<std::mutex> lock(mutex_);
+        (void)idx;
     }
 
     void async_read(lt::storage_index_t storage, lt::peer_request const &r,
@@ -82,17 +124,23 @@ public:
                                        lt::storage_error const&)> handler,
                     lt::disk_job_flags_t) override
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         Storage *st = Find(storage);
-        if (st == nullptr)
+        if (st == nullptr || r.start < 0 || r.length <= 0
+            || r.length > lt::default_block_size)
         {
             Post([handler = std::move(handler)]() mutable
                  { handler(lt::disk_buffer_holder(), InvalidStorage()); });
             return;
         }
-        if (r.start < 0 || r.length <= 0 || r.length > lt::default_block_size)
+        auto it = st->pieces.find(r.piece);
+        if (it == st->pieces.end())
         {
+            /* The piece was evicted from RAM while libtorrent still believes
+             * it has it. Report an error so the reader re-downloads it rather
+             * than serving zeroes. */
             Post([handler = std::move(handler)]() mutable
-                 { handler(lt::disk_buffer_holder(), InvalidStorage()); });
+                 { handler(lt::disk_buffer_holder(), EvictedStorage()); });
             return;
         }
         char *buf = new char[lt::default_block_size];
@@ -108,14 +156,10 @@ public:
                      std::function<void(lt::storage_error const&)> handler,
                      lt::disk_job_flags_t) override
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         Storage *st = Find(storage);
-        if (st == nullptr)
-        {
-            Post([handler = std::move(handler)]() mutable
-                 { handler(InvalidStorage()); });
-            return false;
-        }
-        if (r.start < 0 || r.length <= 0 || r.length > lt::default_block_size)
+        if (st == nullptr || r.start < 0 || r.length <= 0
+            || r.length > lt::default_block_size)
         {
             Post([handler = std::move(handler)]() mutable
                  { handler(InvalidStorage()); });
@@ -132,6 +176,7 @@ public:
                     std::function<void(lt::piece_index_t, lt::sha1_hash const&,
                                        lt::storage_error const&)> handler) override
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         Storage *st = Find(storage);
         if (st == nullptr)
         {
@@ -164,20 +209,15 @@ public:
                      std::function<void(lt::piece_index_t, lt::sha256_hash const&,
                                         lt::storage_error const&)> handler) override
     {
+        std::lock_guard<std::mutex> lock(mutex_);
         Storage *st = Find(storage);
-        if (st == nullptr)
+        if (st == nullptr || offset < 0 || offset >= st->files->piece_size(piece))
         {
             Post([handler = std::move(handler), piece]() mutable
                  { handler(piece, lt::sha256_hash(), InvalidStorage()); });
             return;
         }
         const int piece_size = st->files->piece_size(piece);
-        if (offset < 0 || offset >= piece_size)
-        {
-            Post([handler = std::move(handler), piece]() mutable
-                 { handler(piece, lt::sha256_hash(), InvalidStorage()); });
-            return;
-        }
         const int len = std::min(lt::default_block_size, piece_size - offset);
         std::vector<char> data(len);
         CopyOut(*st, piece, offset, len, data.data());
@@ -206,7 +246,8 @@ public:
                            std::function<void(lt::status_t,
                                               lt::storage_error const&)> handler) override
     {
-        /* No persistent data: start from scratch. */
+        /* No persistent data to validate against disk: trust the resume data
+         * have_pieces bitfield the access supplies on a re-add. */
         Post([handler = std::move(handler)]() mutable
              { handler(lt::status_t{}, lt::storage_error()); });
     }
@@ -229,9 +270,16 @@ public:
     void async_delete_files(lt::storage_index_t storage, lt::remove_flags_t,
                             std::function<void(lt::storage_error const&)> handler) override
     {
-        Storage *st = Find(storage);
-        if (st != nullptr)
-            st->pieces.clear(); /* release the RAM */
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            Storage *st = Find(storage);
+            if (st != nullptr)
+            {
+                if (!st->info_hash.is_all_zeros())
+                    by_hash_.erase(st->info_hash);
+                st->pieces.clear(); /* release the RAM */
+            }
+        }
         Post([handler = std::move(handler)]() mutable
              { handler(lt::storage_error()); });
     }
@@ -247,9 +295,15 @@ public:
              { handler(lt::storage_error(), std::move(prio)); });
     }
 
-    void async_clear_piece(lt::storage_index_t, lt::piece_index_t index,
+    void async_clear_piece(lt::storage_index_t storage, lt::piece_index_t index,
                            std::function<void(lt::piece_index_t)> handler) override
     {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            Storage *st = Find(storage);
+            if (st != nullptr)
+                st->pieces.erase(index);
+        }
         Post([handler = std::move(handler), index]() mutable
              { handler(index); });
     }
@@ -263,11 +317,38 @@ public:
     void submit_jobs() override {}
     void settings_updated() override {}
 
+    /* ---- Access-module helpers (called from the VLC input thread) ---- */
+
+    /* Discards one piece from the RAM buffer. libtorrent still reports it as
+     * "have"; a later read returns an error and the access re-downloads it via
+     * a remove/re-add. No-op for v2-only torrents (zero info-hash). */
+    void EvictPiece(const lt::sha1_hash &hash, int piece)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Storage *st = FindByHash(hash);
+        if (st != nullptr)
+            st->pieces.erase(lt::piece_index_t(piece));
+    }
+
+    /* Pieces currently resident in RAM, used to build the resume data of a
+     * re-add so resident pieces are preserved and evicted ones re-requested. */
+    std::vector<int> ResidentPieces(const lt::sha1_hash &hash)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<int> out;
+        Storage *st = FindByHash(hash);
+        if (st != nullptr)
+            for (const auto &pair : st->pieces)
+                out.push_back(static_cast<int>(pair.first));
+        return out;
+    }
+
 private:
     struct Storage
     {
         std::shared_ptr<void> owner;
-        lt::file_storage const *files;
+        lt::file_storage const *files = nullptr;
+        lt::sha1_hash info_hash;
         std::map<lt::piece_index_t, std::vector<char>> pieces;
     };
 
@@ -290,6 +371,16 @@ private:
         return it != storage_.end() ? it->second.get() : nullptr;
     }
 
+    Storage *FindByHash(const lt::sha1_hash &hash)
+    {
+        if (hash.is_all_zeros())
+            return nullptr;
+        auto h = by_hash_.find(hash);
+        if (h == by_hash_.end())
+            return nullptr;
+        return Find(h->second);
+    }
+
     static lt::storage_error InvalidStorage()
     {
         return lt::storage_error(lt::error_code(
@@ -297,10 +388,18 @@ private:
             boost::system::generic_category()));
     }
 
+    static lt::storage_error EvictedStorage()
+    {
+        return lt::storage_error(lt::error_code(
+            boost::system::errc::no_such_file_or_directory,
+            boost::system::generic_category()));
+    }
+
     template<typename F> void Post(F &&f) { boost::asio::post(ios_, std::forward<F>(f)); }
 
     /* Copies a byte range of a piece out of (or into) the per-piece buffers.
-     * A piece that has not been written yet reads back as zeroes. */
+     * A piece that has not been written yet reads back as zeroes (used by the
+     * hash paths); async_read() rejects absent pieces explicitly. */
     static void CopyOut(Storage const &st, lt::piece_index_t piece,
                         int64_t offset, int len, char *out)
     {
@@ -335,8 +434,10 @@ private:
 
     lt::io_context &ios_;
     Allocator alloc_;
+    std::mutex mutex_;
     int next_ = 0;
     std::map<lt::storage_index_t, std::unique_ptr<Storage>> storage_;
+    std::map<lt::sha1_hash, lt::storage_index_t> by_hash_;
 };
 
 } // namespace vlc_torrent

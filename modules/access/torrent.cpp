@@ -265,24 +265,26 @@ static void SaveResumeFile(const std::string &path,
 
 #define MEMORY_TEXT N_("Play in memory only (no disk storage)")
 #define MEMORY_LONGTEXT N_( \
-    "Do not write any torrent data to disk. The media is buffered in RAM " \
-    "while playing and discarded afterwards. This saves storage space, " \
-    "but uses memory proportional to the file size and downloads the " \
-    "data again on each playback.")
+    "Do not write any torrent data to disk. The original media is buffered " \
+    "in RAM as a sliding window (two buffer sections ahead of the playback " \
+    "position and one behind); already played sections are discarded. This " \
+    "saves storage space and bounds memory use, but downloads the data again " \
+    "on each playback and re-downloads when seeking back beyond the buffer.")
 
 #define BUFFERWINDOW_TEXT N_("Playback buffer window (seconds)")
 #define BUFFERWINDOW_LONGTEXT N_( \
-    "How much media, in seconds, must be downloaded ahead of the current " \
-    "playback position before the download focus may move to other parts of " \
-    "the torrent (end of the file, next playlist file). While this window is " \
-    "incomplete, the whole download is focused on the pieces needed to keep " \
-    "playing.")
+    "Length, in seconds, of one buffer section. The RAM buffer keeps two " \
+    "sections ahead of the playback position downloaded and one section " \
+    "behind it; older sections are discarded. The download focus stays on " \
+    "filling the two sections ahead before moving to other parts of the " \
+    "torrent (end of the file, next playlist file).")
 
 #define CACHERES_TEXT N_("Cache resolution")
 #define CACHERES_LONGTEXT N_( \
-    "When caching to disk, transcode the media to this height and keep only " \
-    "the reduced-resolution copy. 0 keeps the original torrent payload. " \
-    "The original pieces are treated as temporary and removed after playback.")
+    "When caching to disk, transcode the media to this height and save the " \
+    "reduced-resolution copy to disk. The original payload is buffered in " \
+    "RAM as a sliding window (two sections ahead, one behind) and never " \
+    "written to disk. 0 keeps the original torrent payload on disk instead.")
 
 static int  Open(vlc_object_t *);
 static void Close(vlc_object_t *);
@@ -328,11 +330,19 @@ constexpr uint64_t PLAY_WINDOW_MAX_BYTES = 64 * 1024 * 1024;
 constexpr int PLAY_WINDOW_MIN_PIECES = 4;
 constexpr int PLAY_WINDOW_MAX_PIECES = 128;
 
+/* The RAM buffer is managed in "sections" whose length is the configured
+ * playback buffer window (torrent-buffer-window). Playback keeps two sections
+ * ahead of the read position downloaded, and retains one section behind it so
+ * a modest backward seek is served from RAM. Sections older than that are
+ * discarded from the RAM buffer (see UpdateRetention / EvictCache). */
+constexpr int PLAY_SECTIONS_AHEAD = 2;
+constexpr int RETAIN_SECTIONS_BEHIND = 1;
+
 /* Deadline spacing inside the play window: every piece of the window is
  * urgent, ordered by its distance from the read position. */
 constexpr int PLAY_DEADLINE_STEP_MS = 50;
 constexpr int PLAY_DEADLINE_MAX_MS =
-    PLAY_WINDOW_MAX_PIECES * PLAY_DEADLINE_STEP_MS;
+    PLAY_WINDOW_MAX_PIECES * PLAY_SECTIONS_AHEAD * PLAY_DEADLINE_STEP_MS;
 
 /* Background work (file tail, next media file) starts only once the play
  * window is complete, and its deadlines always sit behind the window ones. */
@@ -402,6 +412,8 @@ struct TorrentEntry
     unsigned paused_refs = 0; /* open accesses that paused playback */
     std::map<lt::file_index_t, unsigned> open_files;
     std::map<int, DeadlineUsers> deadline_users; /* per-piece deadline claims */
+    std::map<int, unsigned> retain_users; /* per-piece RAM retention claims */
+    std::set<int> evicted; /* pieces dropped from RAM, to re-download on seek */
     std::map<lt::piece_index_t, PieceBuffer> cache;
     std::set<lt::piece_index_t> pending; /* read_piece() requests in flight */
     std::chrono::steady_clock::time_point idle_since; /* refs dropped to 0 */
@@ -504,6 +516,10 @@ lt::settings_pack ProxySettings(vlc_object_t *obj)
  * remains, DHT/LSD are disabled to avoid background traffic. */
 struct Session
 {
+    /* Initialized before "session": the disk-io constructor fills it in while
+     * the libtorrent session is being constructed. Null for disk-backed
+     * sessions. Declared first so it is ready when Params() runs. */
+    std::shared_ptr<vlc_torrent::MemoryDiskIO*> memory_io_slot;
     lt::session session;
     bool memory;
     std::mutex mutex;
@@ -521,7 +537,8 @@ struct Session
     std::thread thread;
 
     explicit Session(vlc_object_t *obj, bool mem)
-        : session(Params(obj, mem)), memory(mem)
+        : memory_io_slot(std::make_shared<vlc_torrent::MemoryDiskIO*>(nullptr)),
+          session(Params(obj, mem, memory_io_slot)), memory(mem)
     {
         proxy_type =
             session.get_settings().get_int(lt::settings_pack::proxy_type);
@@ -537,15 +554,24 @@ struct Session
         thread.join();
     }
 
-    static lt::session_params Params(vlc_object_t *obj, bool memory)
+    /* The RAM storage instance, or nullptr for a disk-backed session. */
+    vlc_torrent::MemoryDiskIO *MemoryIO() const
+    {
+        return memory_io_slot ? *memory_io_slot : nullptr;
+    }
+
+    static lt::session_params Params(vlc_object_t *obj, bool memory,
+                                     const std::shared_ptr<vlc_torrent::MemoryDiskIO*> &slot)
     {
         lt::session_params params(Settings(obj));
         if (memory)
             params.disk_io_constructor =
-                [](lt::io_context &ios, lt::settings_interface const &s,
-                   lt::counters &c) -> std::unique_ptr<lt::disk_interface>
+                [slot](lt::io_context &ios, lt::settings_interface const &s,
+                       lt::counters &c) -> std::unique_ptr<lt::disk_interface>
                 {
-                    return std::make_unique<vlc_torrent::MemoryDiskIO>(ios, s, c);
+                    auto io = std::make_unique<vlc_torrent::MemoryDiskIO>(ios, s, c);
+                    *slot = io.get();
+                    return io;
                 };
         return params;
     }
@@ -865,7 +891,8 @@ struct access_sys_t
     vlc_tick_t reassert_date = 0; /* last play-window deadline re-statement */
     bool background = false; /* background deadlines are currently applied */
     std::set<int> bg_pieces; /* pieces claimed for background work */
-    int deadline_first = 0, deadline_last = 0; /* half-open piece window */
+    int deadline_first = 0, deadline_last = 0; /* half-open play window */
+    int retain_first = 0, retain_last = 0; /* half-open RAM retention window */
     int tail_first = 0, tail_last = 0; /* half-open tail prefetch window */
     int next_first = 0, next_last = 0; /* next media file head prefetch */
     int next_tail_first = 0, next_tail_last = 0; /* next media file tail */
@@ -1037,7 +1064,8 @@ static void DropBackgroundDeadline(TorrentEntry &entry, int piece)
 static void UpdateDeadlines(access_sys_t *sys, int cur)
 {
     const int first = cur;
-    const int last = std::min(cur + sys->readahead, sys->last_piece + 1);
+    const int last = std::min(cur + sys->readahead * PLAY_SECTIONS_AHEAD,
+                              sys->last_piece + 1);
     if (first == sys->deadline_first && last == sys->deadline_last)
         return;
 
@@ -1079,17 +1107,140 @@ static void ReassertPlayWindow(access_sys_t *sys)
                                         std::max(0, p - cur) * PLAY_DEADLINE_STEP_MS);
 }
 
-/* Drops cached pieces far away from the read position. */
+/* Drops read-cache pieces outside the retention window: one section behind
+ * the read position and two sections ahead of it. Played sections further back
+ * are discarded so the RAM buffer stays bounded while playing. */
 static void EvictCache(TorrentEntry &entry, int cur, int readahead)
 {
+    const int behind = cur - readahead * RETAIN_SECTIONS_BEHIND;
+    const int ahead = cur + readahead * PLAY_SECTIONS_AHEAD;
     for (auto it = entry.cache.begin(); it != entry.cache.end(); )
     {
         const int p = static_cast<int>(it->first);
-        if (p < cur - 4 || p > cur + readahead + 8)
+        if (p < behind || p > ahead)
             it = entry.cache.erase(it);
         else
             ++it;
     }
+}
+
+/*****************************************************************************
+ * RAM retention window: keep one section behind and two ahead of the read
+ * position, discard the rest (RAM-backed payload only).
+ *****************************************************************************/
+/* Retention claims are reference-counted per piece, like download deadlines,
+ * so overlapping accesses of one torrent do not discard pieces another still
+ * needs. Called with the session mutex held. */
+static void AddRetain(TorrentEntry &entry, int piece)
+{
+    entry.retain_users[piece]++;
+}
+
+static void DropRetain(TorrentEntry &entry, Session &s,
+                       const lt::sha1_hash &hash, int piece)
+{
+    auto it = entry.retain_users.find(piece);
+    if (it == entry.retain_users.end() || it->second == 0)
+        return;
+    if (--it->second > 0)
+        return;
+    entry.retain_users.erase(it);
+
+    /* Still wanted by the background prefetch or an in-flight read: keep it. */
+    auto du = entry.deadline_users.find(piece);
+    if (du != entry.deadline_users.end() && du->second.background > 0)
+        return;
+    if (entry.pending.count(lt::piece_index_t(piece)) > 0)
+        return;
+
+    vlc_torrent::MemoryDiskIO *io = s.MemoryIO();
+    if (io == nullptr)
+        return; /* disk-backed payload persists; nothing to discard */
+    io->EvictPiece(hash, piece);
+    entry.evicted.insert(piece);
+    entry.cache.erase(lt::piece_index_t(piece));
+}
+
+/* Moves the RAM retention window to [cur - one section, cur + two sections).
+ * Pieces leaving it (and claimed by no other access) are discarded from RAM.
+ * Called with the session mutex held. */
+static void UpdateRetention(access_sys_t *sys, int cur)
+{
+    const int first = std::max(sys->first_piece,
+                               cur - sys->readahead * RETAIN_SECTIONS_BEHIND);
+    const int last = std::min(cur + sys->readahead * PLAY_SECTIONS_AHEAD,
+                              sys->last_piece + 1);
+    if (first == sys->retain_first && last == sys->retain_last)
+        return;
+
+    TorrentEntry &entry = *sys->entry;
+    Session &s = *sys->session;
+    for (int p = sys->retain_first; p < sys->retain_last; p++)
+        if (p < first || p >= last)
+            DropRetain(entry, s, sys->hash, p);
+    for (int p = first; p < last; p++)
+        if (p < sys->retain_first || p >= sys->retain_last)
+            AddRetain(entry, p);
+    sys->retain_first = first;
+    sys->retain_last = last;
+}
+
+/* Re-download evicted pieces after a backward seek beyond the RAM buffer.
+ * libtorrent has no public per-piece "forget" call, so remove and re-add the
+ * torrent with resume data listing only the pieces still resident in RAM: the
+ * RAM storage survives the re-add (keyed by info-hash), resident pieces are
+ * trusted and kept, and evicted pieces become missing and are re-requested
+ * from the swarm. Returns 0 on success, -1 on failure. Called with the
+ * session mutex held. */
+static int ReAddTorrent(stream_t *access, access_sys_t *sys)
+{
+    Session &s = *sys->session;
+    TorrentEntry &entry = *sys->entry;
+    vlc_torrent::MemoryDiskIO *io = s.MemoryIO();
+    if (io == nullptr || entry.evicted.empty())
+        return 0;
+    const std::shared_ptr<const lt::torrent_info> ti = entry.handle.torrent_file();
+    if (!ti)
+        return -1;
+
+    lt::add_torrent_params params;
+    params.ti = std::const_pointer_cast<lt::torrent_info>(ti);
+    params.save_path = sys->save_path;
+    params.have_pieces.resize(ti->num_pieces());
+    for (int p : io->ResidentPieces(sys->hash))
+        if (p >= 0 && p < ti->num_pieces())
+            params.have_pieces.set_bit(lt::piece_index_t(p));
+    params.flags &= ~lt::torrent_flags::paused;
+    params.flags |= lt::torrent_flags::auto_managed;
+
+    msg_Dbg(access, "re-downloading %zu evicted piece(s) after a backward seek",
+            entry.evicted.size());
+    s.session.remove_torrent(entry.handle, lt::remove_flags_t{});
+    lt::error_code ec;
+    lt::torrent_handle h = s.session.add_torrent(params, ec);
+    if (ec)
+    {
+        msg_Err(access, "cannot re-add torrent to re-download evicted pieces: %s",
+                ec.message().c_str());
+        entry.evicted.clear(); /* do not spin retrying a failed re-add */
+        return -1;
+    }
+    entry.handle = h;
+    entry.evicted.clear();
+
+    /* Deadlines and retention were claimed on the old handle: re-apply. */
+    sys->deadline_first = sys->deadline_last = 0;
+    sys->retain_first = sys->retain_last = 0;
+    sys->background = false;
+    sys->bg_pieces.clear();
+    entry.deadline_users.clear();
+    entry.retain_users.clear();
+    UpdateFilePriorities(entry);
+    const int64_t pos = sys->file_offset + sys->offset;
+    const int cur = static_cast<int>(pos / sys->piece_length);
+    UpdateDeadlines(sys, cur);
+    UpdateRetention(sys, cur);
+    return 0;
 }
 
 /* Waits for a piece to be downloaded, reads it from disk through libtorrent
@@ -1105,6 +1256,15 @@ static int ReadPiece(stream_t *access, access_sys_t *sys, int piece,
     TorrentEntry &entry = *sys->entry;
 
     UpdateDeadlines(sys, piece);
+    const size_t ev_before = entry.evicted.size();
+    UpdateRetention(sys, piece);
+    if (entry.evicted.size() > ev_before)
+        msg_Dbg(access, "torrent RAM buffer discarded %zu played piece(s)",
+                entry.evicted.size() - ev_before);
+    /* A backward seek beyond the RAM buffer lands on an evicted piece:
+     * re-download it (and any other evicted pieces) before reading. */
+    if (entry.evicted.count(piece) > 0 && ReAddTorrent(access, sys) < 0)
+        return -1;
 
     int retries = 0;
     for (;;)
@@ -1316,7 +1476,8 @@ static void RefreshFocus(stream_t *access, access_sys_t *sys, bool force)
 
     const uint64_t left = sys->offset < sys->size
         ? static_cast<uint64_t>(sys->size - sys->offset) : 0;
-    const uint64_t need = std::min(left, sys->window_bytes);
+    const uint64_t need = std::min(left,
+        sys->window_bytes * static_cast<uint64_t>(PLAY_SECTIONS_AHEAD));
     const uint64_t avail = ContiguousBytes(sys, CachedStatus(sys), need);
     const bool focus = avail < need;
 
@@ -1380,6 +1541,7 @@ static int Seek(stream_t *access, uint64_t offset)
     const int64_t pos = sys->file_offset + sys->offset;
     const int piece = static_cast<int>(pos / sys->piece_length);
     UpdateDeadlines(sys, piece);
+    UpdateRetention(sys, piece);
     /* The playback position moved: give the new window exclusive focus at
      * once instead of waiting for the next availability check. */
     SetBackground(access, sys, false);
@@ -1673,6 +1835,8 @@ static void ReleaseTorrent(access_sys_t *sys)
 
     for (int p = sys->deadline_first; p < sys->deadline_last; p++)
         DropPlayDeadline(entry, p);
+    for (int p = sys->retain_first; p < sys->retain_last; p++)
+        DropRetain(entry, s, sys->hash, p);
     for (int p : sys->bg_pieces)
         DropBackgroundDeadline(entry, p);
     sys->bg_pieces.clear();
@@ -1744,6 +1908,13 @@ static int Open(vlc_object_t *obj)
         1, 300);
     if (!vlc_torrent_cache::ValidHeight(cache_resolution) || memory)
         cache_resolution = 0;
+    /* The original torrent payload is buffered in RAM whenever the user opts
+     * out of disk storage, or when a reduced-resolution disk cache is requested
+     * (only the transcoded copy is written to disk then; the original pieces
+     * are temporary and live in the RAM buffer). "memory" stays the user's
+     * no-disk choice (it also suppresses the metadata cache); "ram" selects
+     * the RAM-backed libtorrent storage. */
+    const bool ram = memory || cache_resolution > 0;
 
     lt::error_code ec;
     lt::add_torrent_params params;
@@ -1829,8 +2000,9 @@ static int Open(vlc_object_t *obj)
 
     /* Reload resume data (partial download state) to avoid re-checking and
      * re-downloading data already on disk. Only meaningful for disk-backed
-     * playback and when the save path is unchanged. */
-    if (!memory)
+     * playback (the RAM buffer holds no persistent pieces) and when the save
+     * path is unchanged. */
+    if (!ram)
     {
         const std::string resume_path = ResumeCachePath(hash);
         std::ifstream f(resume_path, std::ios::binary);
@@ -1859,7 +2031,7 @@ static int Open(vlc_object_t *obj)
 
     try
     {
-        sys->session = AcquireSession(obj, memory);
+        sys->session = AcquireSession(obj, ram);
     }
     catch (const std::exception &e)
     {
@@ -1950,7 +2122,7 @@ static int Open(vlc_object_t *obj)
          * so a cache-mode access does not vote to keep; a later keep-mode
          * access of the same torrent must not have its data deleted, and vice
          * versa. */
-        sys->keep_vote = cache_resolution == 0
+        sys->keep_vote = !ram
             && var_InheritBool(access, "torrent-keep-download");
         if (sys->keep_vote)
             sys->entry->keep_data = true;
@@ -2074,6 +2246,7 @@ static int Open(vlc_object_t *obj)
              * container index reads it through the stream anyway, which moves
              * the play window there. */
             UpdateDeadlines(sys, sys->first_piece);
+            UpdateRetention(sys, sys->first_piece);
 
             /* Ranges for the background prefetch of the next media file (not
              * when only caching the current file at a reduced resolution). */
