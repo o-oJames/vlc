@@ -33,6 +33,7 @@
 #include <vlc_configuration.h>
 #include <vlc_fs.h>
 
+#include <libtorrent/info_hash.hpp>
 #include <libtorrent/sha1_hash.hpp>
 
 namespace vlc_torrent_cache {
@@ -60,6 +61,15 @@ static inline int Bitrate(int height)
         case 360:  return 700;
         default:   return 0;
     }
+}
+
+/* Canonical cache key: prefer the v1 info-hash. Must match the access module's
+ * CanonicalHash() so the playlist import and the torrent access agree on the
+ * cache file name for hybrid / v2 torrents (otherwise a cache written by one is
+ * never found by the other). */
+static inline lt::sha1_hash CanonicalHash(const lt::info_hash_t &hashes)
+{
+    return hashes.has_v1() ? hashes.v1 : hashes.get_best();
 }
 
 static inline std::string HashHex(const lt::sha1_hash &hash)
@@ -162,18 +172,24 @@ static inline std::string Escape(const std::string &value)
     return result;
 }
 
-/* Sout chain that transcodes to the target height, writes the cache file and
- * displays the result. The standard output's "done" marker is only written on
- * a clean end-of-stream; seeks/interruptions drop the partial cache. */
+/* Sout chain that keeps playback at the original torrent resolution while a
+ * reduced-resolution copy is transcoded to the cache file. The display branch
+ * receives the untouched payload; only the cache branch is transcoded, so the
+ * video still fills the window at full quality and the saved cache is the
+ * target height. The transcode:std chain is a single duplicate "dst" value: it
+ * must be quoted (and escaped) as one piece or the option parser would split it
+ * at the ':'. The standard output's "done" marker is only written on a clean
+ * end-of-stream; seeks/interruptions drop the partial cache. */
 static inline std::string Sout(const std::string &path, int height)
 {
     const std::string dst = Escape(path);
     const std::string done = Escape(DonePath(path));
-    return "#transcode{vcodec=h264,vb=" + std::to_string(Bitrate(height))
-         + ",height=" + std::to_string(height)
-         + ",acodec=mp4a,ab=128,channels=2,samplerate=48000,scodec=none}"
-         + ":duplicate{dst=std{access=file,mux=mkv,dst=\"" + dst
-         + "\",done=\"" + done + "\"},dst=display}";
+    const std::string cache =
+        "transcode{vcodec=h264,vb=" + std::to_string(Bitrate(height))
+        + ",height=" + std::to_string(height)
+        + ",acodec=mp4a,ab=128,channels=2,samplerate=48000,scodec=none}"
+        + ":std{access=file,mux=mkv,dst=\"" + dst + "\",done=\"" + done + "\"}";
+    return "#duplicate{dst=display,dst=\"" + Escape(cache) + "\"}";
 }
 
 /* Demux filter that plays a partial cache first and then switches to the

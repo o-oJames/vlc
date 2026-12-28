@@ -182,8 +182,8 @@ static int ReadDir(stream_t *demux, input_item_node_t *node)
     if (demux->b_preparsing || demux->b_thumbnailing)
         height = 0;
     const std::string save_path = vlc_torrent_cache::SavePath(VLC_OBJECT(demux));
-    const std::string hash_hex =
-        vlc_torrent_cache::HashHex(sys->info->info_hashes().get_best());
+    const std::string hash_hex = vlc_torrent_cache::HashHex(
+        vlc_torrent_cache::CanonicalHash(sys->info->info_hashes()));
     if (height > 0)
         vlc_mkdir_parent(vlc_torrent_cache::Dir(save_path).c_str(), 0700);
 
