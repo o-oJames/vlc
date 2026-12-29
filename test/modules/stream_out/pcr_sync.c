@@ -322,6 +322,106 @@ static void test_LateTrack(vlc_pcr_sync_t *sync)
     vlc_pcr_sync_DelESID(sync, video);
 }
 
+/* An ES deleted before a PCR is queued must not shift the entry indices of the
+ * remaining ESes (regression: assert(id < es_last_dts_entries.size)). */
+static void test_DeletedTrackBeforePCR(vlc_pcr_sync_t *sync)
+{
+    unsigned audio, video;
+    assert(vlc_pcr_sync_NewESID(sync, &audio) == VLC_SUCCESS);
+    assert(vlc_pcr_sync_NewESID(sync, &video) == VLC_SUCCESS);
+
+    const vlc_frame_t in = {.i_dts = 10};
+    vlc_pcr_sync_SignalFrame(sync, audio, &in);
+    vlc_pcr_sync_SignalFrame(sync, video, &in);
+
+    vlc_pcr_sync_DelESID(sync, audio);
+    assert(vlc_pcr_sync_SignalPCR(sync, 11) == VLC_SUCCESS);
+
+    const vlc_frame_t out = {.i_dts = 10};
+    assert(vlc_pcr_sync_SignalFrameOutput(sync, video, &out) == 11);
+
+    vlc_pcr_sync_DelESID(sync, video);
+}
+
+/* An ES created after a PCR event was queued has no entry in that event and must
+ * skip it instead of indexing out of bounds (regression: same assert). */
+static void test_LateAddedTrack(vlc_pcr_sync_t *sync)
+{
+    unsigned first, late;
+    assert(vlc_pcr_sync_NewESID(sync, &first) == VLC_SUCCESS);
+
+    const vlc_frame_t in10 = {.i_dts = 10};
+    vlc_pcr_sync_SignalFrame(sync, first, &in10);
+    assert(vlc_pcr_sync_SignalPCR(sync, 11) == VLC_SUCCESS);
+
+    assert(vlc_pcr_sync_NewESID(sync, &late) == VLC_SUCCESS);
+    vlc_pcr_sync_SignalFrame(sync, late, &in10);
+
+    const vlc_frame_t out10 = {.i_dts = 10};
+    /* The late ES skips the pre-existing event. */
+    assert(vlc_pcr_sync_SignalFrameOutput(sync, late, &out10) == VLC_TICK_INVALID);
+    assert(vlc_pcr_sync_SignalFrameOutput(sync, first, &out10) == 11);
+
+    const vlc_frame_t in20 = {.i_dts = 20};
+    vlc_pcr_sync_SignalFrame(sync, first, &in20);
+    vlc_pcr_sync_SignalFrame(sync, late, &in20);
+    assert(vlc_pcr_sync_SignalPCR(sync, 21) == VLC_SUCCESS);
+
+    const vlc_frame_t out20 = {.i_dts = 20};
+    assert(vlc_pcr_sync_SignalFrameOutput(sync, late, &out20) == VLC_TICK_INVALID);
+    assert(vlc_pcr_sync_SignalFrameOutput(sync, first, &out20) == 21);
+
+    vlc_pcr_sync_DelESID(sync, first);
+    vlc_pcr_sync_DelESID(sync, late);
+}
+
+/* Deleting an ES while a PCR event is pending must release its account so the
+ * event can still complete (regression: PCR forwarding stalled forever). */
+static void test_DeletedTrackPendingPCR(vlc_pcr_sync_t *sync)
+{
+    unsigned audio, video;
+    assert(vlc_pcr_sync_NewESID(sync, &audio) == VLC_SUCCESS);
+    assert(vlc_pcr_sync_NewESID(sync, &video) == VLC_SUCCESS);
+
+    const vlc_frame_t in = {.i_dts = 10};
+    vlc_pcr_sync_SignalFrame(sync, audio, &in);
+    vlc_pcr_sync_SignalFrame(sync, video, &in);
+    assert(vlc_pcr_sync_SignalPCR(sync, 11) == VLC_SUCCESS);
+
+    vlc_pcr_sync_DelESID(sync, audio);
+
+    const vlc_frame_t out = {.i_dts = 10};
+    assert(vlc_pcr_sync_SignalFrameOutput(sync, video, &out) == 11);
+
+    vlc_pcr_sync_DelESID(sync, video);
+}
+
+/* After every ES is deleted and a new one reuses the id, pending events must be
+ * drained rather than blocking the new ES forever. */
+static void test_AllDeletedThenReadded(vlc_pcr_sync_t *sync)
+{
+    unsigned a;
+    assert(vlc_pcr_sync_NewESID(sync, &a) == VLC_SUCCESS);
+    const vlc_frame_t in = {.i_dts = 10};
+    vlc_pcr_sync_SignalFrame(sync, a, &in);
+    assert(vlc_pcr_sync_SignalPCR(sync, 11) == VLC_SUCCESS);
+    vlc_pcr_sync_DelESID(sync, a);
+    assert(vlc_pcr_sync_SignalPCR(sync, 12) == VLC_SUCCESS);
+
+    unsigned b;
+    assert(vlc_pcr_sync_NewESID(sync, &b) == VLC_SUCCESS);
+    assert(b == a); /* id reuse */
+    const vlc_frame_t in2 = {.i_dts = 20};
+    vlc_pcr_sync_SignalFrame(sync, b, &in2);
+
+    const vlc_frame_t out = {.i_dts = 20};
+    assert(vlc_pcr_sync_SignalFrameOutput(sync, b, &out) == 11);
+    assert(vlc_pcr_sync_SignalFrameOutput(sync, b, &out) == 12);
+    assert(vlc_pcr_sync_SignalFrameOutput(sync, b, &out) == VLC_TICK_INVALID);
+
+    vlc_pcr_sync_DelESID(sync, b);
+}
+
 static void test_PCRHelper(void (*test)(vlc_pcr_sync_t *,
                                         transcode_track_pcr_helper_t *))
 {
@@ -509,6 +609,10 @@ int main(void)
     test_Run(test_OneTrackWithDelay);
     test_Run(test_SubsequentPCR);
     test_Run(test_LateTrack);
+    test_Run(test_DeletedTrackBeforePCR);
+    test_Run(test_LateAddedTrack);
+    test_Run(test_DeletedTrackPendingPCR);
+    test_Run(test_AllDeletedThenReadded);
     test_PCRHelper(test_PCRHelperSimple);
     test_PCRHelper(test_PCRHelperMultipleTracks);
     test_PCRHelper(test_PCRHelperSplitFrameOutput);

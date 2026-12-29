@@ -158,17 +158,27 @@ static int pcr_sync_SignalPCRLocked(vlc_pcr_sync_t *pcr_sync, vlc_tick_t pcr)
     }
 
     size_t entries_left = 0;
-    struct es_data data;
-    vlc_vector_foreach(data, &pcr_sync->es_data)
+    /* Keep the entry vector parallel to the ES id space: every ES id, including
+     * deleted ones, gets an entry at its own index so that readers can index it
+     * with the id directly. Deleted ESes get a placeholder that never gates the
+     * PCR. */
+    for (size_t i = 0; i < pcr_sync->es_data.size; ++i)
     {
-        if (!data.is_deleted)
+        struct es_data *data = &pcr_sync->es_data.data[i];
+        if (!data->is_deleted)
         {
             vlc_vector_push(&event->es_last_dts_entries,
-                            ((struct es_dts_entry){.dts = data.last_input_dts,
-                                                   .discontinuity = data.discontinuity}));
-            if (data.last_input_dts != VLC_TICK_INVALID)
+                            ((struct es_dts_entry){.dts = data->last_input_dts,
+                                                   .discontinuity = data->discontinuity}));
+            if (data->last_input_dts != VLC_TICK_INVALID)
                 ++entries_left;
-            data.discontinuity = VLC_TICK_INVALID;
+            data->discontinuity = VLC_TICK_INVALID;
+        }
+        else
+        {
+            vlc_vector_push(&event->es_last_dts_entries,
+                            ((struct es_dts_entry){.dts = VLC_TICK_INVALID,
+                                                   .discontinuity = VLC_TICK_INVALID}));
         }
     }
 
@@ -242,6 +252,25 @@ void vlc_pcr_sync_DelESID(vlc_pcr_sync_t *pcr_sync, unsigned int id)
     assert(id < pcr_sync->es_data.size);
     pcr_sync->es_data.data[id].is_deleted = true;
 
+    /* Pending PCR events still account for this ES. Release its entries so the
+     * events can complete without it, otherwise they would stay queued forever
+     * and stall PCR forwarding. The events themselves are kept in the queue:
+     * other ESes may still reference them through their last_pcr_event cursor,
+     * so they are forwarded and released on the next frame output. */
+    pcr_event_t *it;
+    vlc_list_foreach(it, &pcr_sync->pcr_events, node)
+    {
+        if (id >= it->es_last_dts_entries.size)
+            continue;
+        struct es_dts_entry *entry = &it->es_last_dts_entries.data[id];
+        if (!entry->passed && entry->dts != VLC_TICK_INVALID)
+        {
+            entry->passed = true;
+            assert(it->entries_left != 0);
+            --it->entries_left;
+        }
+    }
+
     vlc_mutex_unlock(&pcr_sync->lock);
 }
 
@@ -255,6 +284,7 @@ vlc_pcr_sync_SignalFrameOutput(vlc_pcr_sync_t *pcr_sync, unsigned int id, const 
 {
     vlc_mutex_lock(&pcr_sync->lock);
 
+    assert(id < pcr_sync->es_data.size);
     struct es_data *es = &pcr_sync->es_data.data[id];
     assert(!es->is_deleted);
     es->last_output_dts = frame->i_dts;
@@ -265,17 +295,24 @@ vlc_pcr_sync_SignalFrameOutput(vlc_pcr_sync_t *pcr_sync, unsigned int id, const 
     if (pcr_event == NULL)
         goto no_pcr;
 
-    assert(id < pcr_event->es_last_dts_entries.size);
+    if (id >= pcr_event->es_last_dts_entries.size)
+    {
+        /* The ES was created after this PCR event was queued, so the event holds
+         * no entry for it. Skip to the next event instead of indexing out of
+         * bounds. */
+        es->last_pcr_event = pcr_event_NextEntry(&pcr_sync->pcr_events, pcr_event);
+        goto no_pcr;
+    }
 
     const vlc_tick_t pcr = pcr_event->pcr;
 
-    if (pcr_event->no_frame_before)
+    if (pcr_event->no_frame_before || pcr_event->entries_left == 0)
     {
+        /* Nothing gates this PCR anymore (no frame input preceded it, or every
+         * accounted ES was deleted): forward it. */
         es->last_pcr_event = pcr_event_NextEntry(&pcr_sync->pcr_events, pcr_event);
         goto return_pcr;
     }
-
-    assert(pcr_event->entries_left != 0);
 
     struct es_dts_entry *dts_entry = &pcr_event->es_last_dts_entries.data[id];
 
@@ -290,7 +327,10 @@ vlc_pcr_sync_SignalFrameOutput(vlc_pcr_sync_t *pcr_sync, unsigned int id, const 
 
     dts_entry->passed = true;
     es->last_pcr_event = pcr_event_NextEntry(&pcr_sync->pcr_events, pcr_event);
-    if (--pcr_event->entries_left != 0)
+    /* Only entries with a valid DTS were counted in entries_left. */
+    if (dts_entry->dts != VLC_TICK_INVALID)
+        --pcr_event->entries_left;
+    if (pcr_event->entries_left != 0)
         goto no_pcr;
 
 return_pcr:
