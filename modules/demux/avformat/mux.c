@@ -40,6 +40,7 @@
 #include "../../codec/avcodec/avcodec.h"
 #include "../../codec/avcodec/avcommon.h"
 #include "../xiph.h"
+#include "../../packetizer/hxxx_nal.h"
 
 
 //#define AVFORMAT_DEBUG 1
@@ -440,6 +441,70 @@ int IOWriteTyped(void *opaque, const uint8_t *buf, int buf_size,
 }
 
 /*****************************************************************************
+ * MuxFillH264Extradata: provide H.264 parameter sets when the encoder did not.
+ *
+ * Some encoders (e.g. VideoToolbox) emit H.264 in Annex B with the SPS/PPS
+ * in-band on the first keyframe and expose no extradata. Container muxers such
+ * as Matroska need the parameter sets up front: they build the avcC from
+ * Annex B extradata and reformat the in-band frames accordingly. Extract the
+ * SPS/PPS from the first keyframe so the header can be written.
+ * Returns false only while the first video frame is still missing.
+ *****************************************************************************/
+static bool MuxFillH264Extradata( sout_mux_t *p_mux, sout_input_t *p_input )
+{
+    sout_mux_sys_t *p_sys = p_mux->p_sys;
+    AVStream *st = p_sys->oc->streams[*((int *)p_input->p_sys)];
+
+    if( st->codecpar->codec_id != AV_CODEC_ID_H264 )
+        return true;
+    if( st->codecpar->extradata_size > 0 )
+        return true;
+    if( block_FifoCount( p_input->p_fifo ) == 0 )
+        return false; /* first video frame not available yet */
+
+    block_t *b = block_FifoShow( p_input->p_fifo );
+    hxxx_iterator_ctx_t it;
+    hxxx_iterator_init( &it, b->p_buffer, b->i_buffer, 0 );
+
+    static const uint8_t startcode[4] = { 0, 0, 0, 1 };
+    uint8_t *p_extra = NULL;
+    size_t i_extra = 0;
+    const uint8_t *p_nal;
+    size_t i_nal;
+    while( hxxx_annexb_iterate_next( &it, &p_nal, &i_nal ) )
+    {
+        const uint8_t i_type = p_nal[0] & 0x1f;
+        if( i_type != 7 && i_type != 8 ) /* SPS / PPS only */
+            continue;
+        uint8_t *p_new = realloc( p_extra, i_extra + sizeof(startcode) + i_nal );
+        if( p_new == NULL )
+            break;
+        p_extra = p_new;
+        memcpy( p_extra + i_extra, startcode, sizeof(startcode) );
+        i_extra += sizeof(startcode);
+        memcpy( p_extra + i_extra, p_nal, i_nal );
+        i_extra += i_nal;
+    }
+
+    if( p_extra != NULL && i_extra > 0 )
+    {
+        st->codecpar->extradata =
+            av_malloc( i_extra + AV_INPUT_BUFFER_PADDING_SIZE );
+        if( st->codecpar->extradata != NULL )
+        {
+            memcpy( st->codecpar->extradata, p_extra, i_extra );
+            memset( st->codecpar->extradata + i_extra, 0,
+                    AV_INPUT_BUFFER_PADDING_SIZE );
+            st->codecpar->extradata_size = i_extra;
+            msg_Dbg( p_mux, "extracted H.264 extradata (%zu bytes) "
+                     "from the first keyframe", i_extra );
+        }
+    }
+    free( p_extra );
+    return true;
+}
+
+/*****************************************************************************
  * Mux: multiplex available data in input fifos
  *****************************************************************************/
 static int Mux( sout_mux_t *p_mux )
@@ -451,6 +516,16 @@ static int Mux( sout_mux_t *p_mux )
     if( p_sys->b_write_header )
     {
         int error;
+
+        /* Provide missing H.264 parameter sets before the muxer writes the
+         * header; wait for the first video frame if it is not there yet. */
+        bool b_wait_video = false;
+        for( int i = 0; i < p_mux->i_nb_inputs; i++ )
+            if( !MuxFillH264Extradata( p_mux, p_mux->pp_inputs[i] ) )
+                b_wait_video = true;
+        if( b_wait_video )
+            return VLC_SUCCESS;
+
         msg_Dbg( p_mux, "writing header" );
 
         char *psz_opts = var_GetNonEmptyString( p_mux, "sout-avformat-options" );

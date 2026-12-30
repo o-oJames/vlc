@@ -62,6 +62,7 @@ static void *Add( sout_stream_t *, const es_format_t *, const char * );
 static void  Del( sout_stream_t *, void * );
 static int   Send( sout_stream_t *, void *, vlc_frame_t * );
 static void  SetPCR( sout_stream_t *, vlc_tick_t );
+static void  Flush( sout_stream_t *, void * );
 
 typedef struct {
     sout_stream_t *stream;
@@ -242,11 +243,28 @@ static void Close( sout_stream_t * p_stream )
     free( p_sys );
 }
 
+/*****************************************************************************
+ * Flush: forward a seek/discontinuity to every duplicated branch so each one
+ * (display, transcode, ...) can reset its decoders and clock. Without this the
+ * branches never learn about the seek and keep their pre-seek state.
+ *****************************************************************************/
+static void Flush( sout_stream_t *p_stream, void *_id )
+{
+    sout_stream_id_sys_t *id = (sout_stream_id_sys_t *)_id;
+
+    duplicated_id_t *dup_id;
+    vlc_vector_foreach_ref( dup_id, &id->dup_ids )
+        sout_StreamFlush( dup_id->stream_owner, dup_id->id );
+
+    (void)p_stream;
+}
+
 static const struct sout_stream_operations ops = {
     .add = Add,
     .del = Del,
     .send = Send,
     .control = Control,
+    .flush = Flush,
     .set_pcr = SetPCR,
     .close = Close,
 };

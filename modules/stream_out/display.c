@@ -143,6 +143,20 @@ static void Del( sout_stream_t *p_stream, void *id )
     free( id_sys );
 }
 
+/* A flush means the input seeked. Drop the decoder's pending output and arm
+ * the clock to be rebased on the next PCR: the display clock is only set once
+ * (SetPCR), so without this a seek would leave it referencing the pre-seek
+ * position and every new picture would be scheduled far in the future (the
+ * video freezes while the clock/timebar keeps running). */
+static void Flush( sout_stream_t *p_stream, void *id )
+{
+    sout_stream_sys_t *p_sys = p_stream->p_sys;
+    sout_stream_id_sys_t *id_sys = id;
+
+    vlc_input_decoder_Flush( id_sys->dec );
+    p_sys->first_pcr_signaled = false;
+}
+
 static int Send( sout_stream_t *p_stream, void *id, vlc_frame_t *frames )
 {
     sout_stream_sys_t *p_sys = p_stream->p_sys;
@@ -213,6 +227,7 @@ static const struct sout_stream_operations ops = {
     .del = Del,
     .send = Send,
     .control = Control,
+    .flush = Flush,
     .set_pcr = SetPCR,
     .close = Close,
 };

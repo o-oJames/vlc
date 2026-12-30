@@ -379,7 +379,6 @@ static int Control( sout_stream_t *p_stream, int i_query, va_list args )
 
 static void Flush( sout_stream_t *p_stream, void *_id)
 {
-    VLC_UNUSED(p_stream);
     sout_stream_id_sys_t *id = (sout_stream_id_sys_t *)_id;
     enum es_format_category_e i_cat = id->b_transcode && id->p_decoder != NULL ?
                                       id->p_decoder->fmt_in->i_cat : UNKNOWN_ES;
@@ -387,6 +386,11 @@ static void Flush( sout_stream_t *p_stream, void *_id)
     {
         transcode_video_flush(id);
     }
+    /* Propagate the seek/discontinuity to the downstream muxer/output so it
+     * can mark the stream as discontinuous (e.g. a partial torrent cache must
+     * not be flagged complete after a seek). */
+    if( id->downstream_id != NULL )
+        sout_StreamFlush( p_stream->p_next, id->downstream_id );
 }
 
 static const struct sout_stream_operations ops = {
