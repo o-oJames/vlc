@@ -185,7 +185,7 @@ Options (Preferences / command line):
 | `torrent-upload-rate` | 0 (unlimited) | max upload/seeding rate, KiB/s |
 | `torrent-keep-download` | on | keep data on disk for replay |
 | `torrent-memory-only` | off | buffer the original in a sliding RAM window; nothing touches disk |
-| `torrent-cache-resolution` | 0 (original) | keep the original in RAM and transcode a reduced-resolution copy to disk at this height (360/480/720/1080/1440/2160) |
+| `torrent-cache-resolution` | 0 (original) | keep the original in RAM and play/save a reduced-resolution transcode at this height (360/480/720/1080/1440/2160) |
 | `torrent-buffer-window` | 20 | length of one buffer section; the RAM buffer keeps two sections ahead of playback and one behind |
 
 Playback is progressive and the download always follows the playback
@@ -215,8 +215,8 @@ Magnet metadata is cached in the user cache dir (`torrents/`).
 
 When opening a `.torrent` or magnet link with disk caching enabled (i.e.
 *Play in memory only* is off), the Open dialog offers a **Cache resolution**
-popup. Choosing a height other than *Original* makes VLC transcode the media
-to that height while it plays, and keeps the smaller transcoded copy in
+popup. Choosing a height other than *Original* makes VLC play the media
+transcoded to that height and keeps the same reduced-resolution copy in
 `<download dir>/.vlc-torrent-cache/`. The original torrent payload is buffered
 in the sliding RAM window (two sections ahead, one behind) and is **never
 written to disk**, so the only disk footprint is the reduced-resolution cache
@@ -227,9 +227,8 @@ The transcode records a reusable time prefix in a `.idx` sidecar and writes a
 open, if the requested position falls inside the cached prefix, VLC plays the
 cached low-resolution part first (via the `torrent_cache` demux filter) while it
 fetches the original torrent pieces for the switch point. When the cached prefix
-runs out, playback switches to the original torrent payload, so the picture
-becomes clearer as the source changes from the reduced cache to the original
-resolution. Seeking past the cached prefix goes straight to the original.
+runs out, playback switches to the original torrent payload for the uncached
+remainder. Seeking past the cached prefix goes straight to the original.
 Audio-only files are passed through the same path; pick *Original* to keep the
 untouched torrent payload.
 

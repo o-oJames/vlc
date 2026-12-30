@@ -244,7 +244,12 @@ static int Open( vlc_object_t *p_this )
     if( p_sys == NULL )
         return VLC_ENOMEM;
 
-    p_sys->p_resource = input_resource_New( p_this );
+    /* Share the input's resource so the player's volume control and OSD
+     * target the same audio/video outputs that this display module renders.
+     * A standalone sout (no input thread above us) keeps its own resource. */
+    p_sys->p_resource = input_resource_HoldFromObject( p_this );
+    if( p_sys->p_resource == NULL )
+        p_sys->p_resource = input_resource_New( p_this );
     if( unlikely(p_sys->p_resource == NULL) )
     {
         free( p_sys );

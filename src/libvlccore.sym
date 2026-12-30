@@ -240,6 +240,7 @@ input_item_GetMetaExtra
 input_item_GetMetaExtraNames
 input_item_SetMetaExtra
 input_resource_New
+input_resource_HoldFromObject
 input_resource_Release
 vlc_readdir_helper_init
 vlc_readdir_helper_finish

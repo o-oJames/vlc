@@ -281,10 +281,10 @@ static void SaveResumeFile(const std::string &path,
 
 #define CACHERES_TEXT N_("Cache resolution")
 #define CACHERES_LONGTEXT N_( \
-    "When caching to disk, transcode the media to this height and save the " \
-    "reduced-resolution copy to disk. The original payload is buffered in " \
-    "RAM as a sliding window (two sections ahead, one behind) and never " \
-    "written to disk. 0 keeps the original torrent payload on disk instead.")
+    "When caching to disk, play and save the media transcoded to this " \
+    "height. The original payload is buffered in RAM as a sliding window " \
+    "(two sections ahead, one behind) and never written to disk. 0 keeps " \
+    "the original torrent payload on disk instead.")
 
 static int  Open(vlc_object_t *);
 static void Close(vlc_object_t *);

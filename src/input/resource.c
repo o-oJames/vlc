@@ -40,7 +40,7 @@
 #include "../stream_output/stream_output.h"
 #include "../audio_output/aout_internal.h"
 #include "../video_output/vout_internal.h"
-#include "input_interface.h"
+#include "input_internal.h"
 #include "event.h"
 #include "resource.h"
 
@@ -343,6 +343,21 @@ input_resource_t *input_resource_Hold( input_resource_t *p_resource )
 {
     vlc_atomic_rc_inc( &p_resource->rc );
     return p_resource;
+}
+
+input_resource_t *input_resource_HoldFromObject( vlc_object_t *obj )
+{
+    for( vlc_object_t *o = obj; o != NULL; o = vlc_object_parent( o ) )
+    {
+        if( strcmp( vlc_object_typename( o ), "input" ) != 0 )
+            continue;
+
+        input_thread_private_t *priv = input_priv( (input_thread_t *)o );
+        if( priv->p_resource == NULL )
+            return NULL;
+        return input_resource_Hold( priv->p_resource );
+    }
+    return NULL;
 }
 
 void input_resource_SetInput( input_resource_t *p_resource, input_thread_t *p_input )

@@ -172,24 +172,26 @@ static inline std::string Escape(const std::string &value)
     return result;
 }
 
-/* Sout chain that keeps playback at the original torrent resolution while a
- * reduced-resolution copy is transcoded to the cache file. The display branch
- * receives the untouched payload; only the cache branch is transcoded, so the
- * video still fills the window at full quality and the saved cache is the
- * target height. The transcode:std chain is a single duplicate "dst" value: it
- * must be quoted (and escaped) as one piece or the option parser would split it
- * at the ':'. The standard output's "done" marker is only written on a clean
- * end-of-stream; seeks/interruptions drop the partial cache. */
+/* Sout chain that plays the reduced-resolution transcode while writing the
+ * same transcoded payload to the cache file. The transcode runs first, then a
+ * duplicate feeds both the display branch and the cache file, so playback
+ * matches the cached resolution instead of the original torrent quality. The
+ * std chain is a single duplicate "dst" value: it must be quoted (and escaped)
+ * as one piece or the option parser would split it at the ':'. The standard
+ * output's "done" marker is only written on a clean end-of-stream;
+ * seeks/interruptions keep the partial cache and its time index. */
 static inline std::string Sout(const std::string &path, int height)
 {
     const std::string dst = Escape(path);
     const std::string done = Escape(DonePath(path));
-    const std::string cache =
+    const std::string transcode =
         "transcode{vcodec=h264,vb=" + std::to_string(Bitrate(height))
         + ",height=" + std::to_string(height)
-        + ",acodec=mp4a,ab=128,channels=2,samplerate=48000,scodec=none}"
-        + ":std{access=file,mux=mkv,dst=\"" + dst + "\",done=\"" + done + "\"}";
-    return "#duplicate{dst=display,dst=\"" + Escape(cache) + "\"}";
+        + ",acodec=mp4a,ab=128,channels=2,samplerate=48000,scodec=none}";
+    const std::string cache =
+        "std{access=file,mux=mkv,dst=\"" + dst + "\",done=\"" + done + "\"}";
+    return "#" + transcode + ":duplicate{dst=display,dst=\""
+        + Escape(cache) + "\"}";
 }
 
 /* Demux filter that plays a partial cache first and then switches to the

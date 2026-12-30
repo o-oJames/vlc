@@ -57,11 +57,11 @@ platform still builds with or without them.
   re-checking/re-downloading.
 - **RAM-only mode** (`torrent-memory-only`): buffer entirely in memory, with
   nothing written to disk.
-- **Reduced-resolution disk cache** (`torrent-cache-resolution`): optionally
-  transcode the cached copy to a chosen height (360/480/720/1080/1440/2160) to
-  shrink the disk footprint. Partial caches are reusable, and playback switches
-  on the fly from the low-resolution cache to the original torrent payload as
-  more data arrives (via the `torrent_cache` demux filter).
+- **Reduced-resolution disk cache** (`torrent-cache-resolution`): play and
+  cache the media at a chosen height (360/480/720/1080/1440/2160) to shrink the
+  disk footprint. Partial caches are reusable: playback starts from the cached
+  low-resolution prefix, then switches to the original torrent payload for the
+  uncached remainder (via the `torrent_cache` demux filter).
 - **Controls:** download/upload rate limits, download directory, keep-download
   toggle, and SOCKS4/SOCKS5/HTTP **proxy** settings (host, port, auth, and
   whether to route trackers and DNS through the proxy).

@@ -111,6 +111,16 @@ VLC_API void vlc_input_decoder_ChangeDelay( vlc_input_decoder_t *, vlc_tick_t i_
 VLC_API input_resource_t * input_resource_New( vlc_object_t * ) VLC_USED;
 
 /**
+ * Holds the input resource of the nearest input thread above the object.
+ *
+ * This lets a stream-output display module share the input's audio/video
+ * outputs, so player volume changes and OSD reach the outputs that actually
+ * render the stream. Returns NULL when no input resource is available.
+ * The returned resource must be released with input_resource_Release().
+ */
+VLC_API input_resource_t * input_resource_HoldFromObject( vlc_object_t * ) VLC_USED;
+
+/**
  * It releases an input resource.
  */
 VLC_API void input_resource_Release( input_resource_t * );

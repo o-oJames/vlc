@@ -228,6 +228,11 @@ static int Open (vout_display_t *vd,
             dispatch_async(dispatch_get_main_queue(), ^{
                 NSView *parentView = container;
                 [parentView addSubview:sys->glView];
+                /* Track the parent's size: the video view may be laid out
+                 * after the vout is opened (e.g. torrent/transcode playback),
+                 * and without this the GL view keeps a stale size/position
+                 * (picture off-center, OSD misaligned) until a manual resize. */
+                [sys->glView setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
                 [sys->glView setFrame:[parentView bounds]];
             });
         } else {
